@@ -74,8 +74,11 @@ Android input preparation is `bash native/dart-sdk/android/prepare_sdk.sh <abi>
 - `packages.lock.json` owns package URLs, byte sizes, hashes and upstream
   artifact provenance. The fixed 3.13.5 mirror URLs disappeared. Preserve the
   verified original packages in the `native-sdk-inputs-3.13.5` input release.
-  The archive workflow unwraps the official artifact ZIP and its inner TAR,
-  verifies the exact package bytes, and refuses to replace different assets.
+  The historical publisher unwrapped the official artifact ZIP and inner TAR
+  before archiving the verified bytes. The current archive workflow has only
+  `contents: read`: it checks each existing release asset's unique name, uploaded
+  state, size and API digest, then downloads it on the runner and checks its
+  byte size and SHA256 against the lock. It never publishes or replaces assets.
   Keep this release when removing expired build outputs. Never bypass hashes
   or silently upgrade the SDK to repair an unavailable download.
 - `application-build.yml` builds Windows x64, Linux x64 and each Android ABI.
@@ -303,9 +306,10 @@ and intermediate `app.buildMode == "release"` independently of signature checks.
 
 ## 7. Wrong vs Correct
 
-Wrong: assume an upstream Actions ZIP directly contains `.deb` files.
-Correct: follow the pinned Termux workflow's ZIP -> TAR -> exact package member
-layout, then verify the existing package size and SHA256 before archiving.
+Wrong: make PR verification publish assets or depend on expired upstream artifacts.
+Correct: verify the existing pinned release assets with read-only permissions.
+The historical publisher followed the Termux ZIP -> TAR -> exact package member
+layout before checking package sizes and SHA256 hashes.
 
 Wrong: put SDK snapshots and libraries in Helpers and sign only the Mach-O files.
 Correct: keep SDK data in Resources and preserve the SDK lookup paths with
