@@ -28,6 +28,11 @@ PR creation and merge after successful CI, and retirement of non-main branches.
 - Preserve the old source checkout, private backup, WSL and existing ACLs.
   The cleanup authorization concerns this checkout's branches and temporary
   worktrees, not unrelated preserved migration directories.
+- Rewrite README.md in English, docs/README.zh-CN.md in Simplified Chinese,
+  and docs/README.zh-TW.md in Taiwan Traditional Chinese under approved
+  section 5. Keep the same product facts and structure, 40-100 lines each.
+  Move developer material into docs/development.md without losing information.
+  Commit each document separately, update old links and hosted lint paths.
 
 ## Acceptance
 
@@ -39,3 +44,5 @@ PR creation and merge after successful CI, and retirement of non-main branches.
 - Only main and origin/main remain, with no open PRs.
 - Trellis records exact commit SHAs, run IDs, results and signing/device limits.
 - All builds, tests, analyzers, format checks and installs run on hosted Actions.
+- All three user READMEs follow the actual app title and the approved writing
+  skill; the Chinese documents use the natural Chinese mode.
