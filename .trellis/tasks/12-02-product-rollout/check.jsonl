@@ -1,3 +1,4 @@
 {"file":".trellis/spec/backend/dart-native-runtime.md","reason":"Verify packaging changes and exact-SHA hosted evidence"}
+{"file":".trellis/spec/backend/release-artifacts.md","reason":"Check central signer selectors and unsigned package identity"}
 {"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Review UI changes without weakening behavior"}
 {"file":".trellis/spec/guides/controlled-chinese.md","reason":"Preserve technical modality and use direct UI copy"}
