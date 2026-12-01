@@ -12,6 +12,7 @@ QFLIDartWing is an offline Dart editor and course app for people learning to wri
 - Format Dart code and locate syntax errors.
 - Explore imports, classes, and functions in the source overview.
 - Use the built-in terminal for local Dart tasks.
+- Compile Dart programs for reuse on Android and desktop.
 
 ## Platforms
 
@@ -41,7 +42,7 @@ Android requests no network permission, and HarmonyOS requests clipboard access 
 - Syntax checks exclude type, lint, and dependency analysis.
 - No online package installation or global package installation.
 - No networking or port services.
-- No complete Dart language coverage or Kernel compilation on HarmonyOS.
+- HarmonyOS does not support the full Dart language and library set.
 
 ## Related projects
 
