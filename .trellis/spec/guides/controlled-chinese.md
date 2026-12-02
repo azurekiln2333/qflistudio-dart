@@ -2,6 +2,8 @@
 
 本规范适用于中文技术文本。
 改写时保留原文的置信度。
+README 使用“中文-顺”档。
+保留结构规则，让说明自然连贯。
 
 ## 写作规则
 
@@ -26,10 +28,10 @@
 
 ## 机械检查
 
-先运行检查器。
+检查器只在 GitHub Actions 运行。
 
 ```powershell
-python scripts/ste-lint-zh.py README.md README.zh-Hant.md
+python scripts/ste-lint-zh.py docs/README.zh-CN.md docs/README.zh-TW.md
 ```
 
 检查纯指令文本时使用 25 字上限。
