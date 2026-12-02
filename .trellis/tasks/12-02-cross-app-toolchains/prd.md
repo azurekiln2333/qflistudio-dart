@@ -6,7 +6,7 @@ Let QFLIStudio compile Dart source to Kernel and run Dart source or Kernel throu
 
 ## Authority and scope
 
-The user approved implementation on 2026-12-02. Next froze contract commit `8be1e97651bd7a3ebd64e1ef2018bd5328b8ee5c`; its design is the semantic authority. The portable verbatim copy is `research/frozen-next-contract.md`. Next integrated the documents at `f2f40db51cc9fa2fa9e87c75f24e3921548aae82`.
+The user approved implementation on 2026-12-02. Next froze contract commit `8be1e97651bd7a3ebd64e1ef2018bd5328b8ee5c`; its design is the semantic authority. The original portable copy is `research/frozen-next-contract.md`. Amendment 1 at `a22773e89f6a04bfcb3006342c10da84fd1217cb` is current authority, preserved under `research/amendment1/`. Next integrated the documents at `f2f40db51cc9fa2fa9e87c75f24e3921548aae82`.
 
 Requirements:
 
@@ -14,7 +14,7 @@ Requirements:
 2. Provide real PIE action and ordinary Dart command adapters using the existing pinned Android SDK inputs. Preserve app behavior and SDK identities.
 3. Package one pure Android universal extension, `com.azurekiln.qfli.dart.toolchain`, with both arm64-v8a and x86_64. Include no Flutter, launcher, components, permissions, or code outside the installed native directory.
 4. Keep request, event, artifact, lease, byte limits, failure, cancellation, and CLI semantics identical to the frozen contract. Never run an old Kernel after compilation failure.
-5. Add the exact producer selector and same-run/attempt provenance specified in contract section 13. Upload the extension only after package and declared-action gates succeed.
+5. Add the exact producer selector and same-run/attempt provenance specified in contract section 13. Upload a run/attempt-qualified candidate after package checks; promote its original members only after the adopted Next gate succeeds.
 6. Integrate the shared Core codec, capability model, and authenticated OHOS receiver only after its owner supplies a green merged SHA and actual API receipt.
 7. Prove Android execution from the actual Next UID, same current signer set, API 29+, and an actual 16 KiB x86_64 runtime. Shell execution and host tests do not substitute for this gate.
 

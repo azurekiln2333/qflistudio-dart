@@ -23,3 +23,9 @@
 ## Current external gates
 
 Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve them as open dependencies, never substitute fabricated signatures or a shell UID run. Independent driver/package work continues.
+## Amendment 1 and portable input follow-up
+
+- Current authority: `research/amendment1/design.md`, exact Next `a22773e89f6a04bfcb3006342c10da84fd1217cb`.
+- Package/gate/promotion jobs must adopt its closed release records. Existing private receipt drafts are replaced, not published as an alternative contract.
+- After Core S3, implement optional bounded finite stdin and a bounded raw output sink in the portable runtime. Omitted input keeps the existing denial; explicit empty input is EOF. Interpreted descendants receive EOF to prevent input replay. Preserve existing default-denial tests. Owner analysis is recorded in `research/acceptance-review.md`.
+- Host driver tests, real Android Dart SDK tests and actual Next UID/API29+/16KiB evidence remain three separate gates.

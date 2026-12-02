@@ -14,3 +14,13 @@ Accepted 2026-12-02 by Dart coordinator w6M:p1.
 
 The frozen design takes precedence over older broad capability examples in the research or implementation prose. Dart advertises no OHOS Kernel compile/run and no analyze/format/preview without additional implementation proof.
 Readback correction: the mutable Next worktree changed after the earlier inventory. The initial copied file had blob f5f88acf439c2212c867542addb5f2062283cb9b. It was replaced from the immutable Git object before any implementation dispatch; current portable copy hashes to b7383a70080e4b1b68de7a11bd3cecfbb5801691. Next was notified. Unapproved local amendments are not implementation authority. Read the full frozen file directly; context injection may truncate this long reference.
+
+## Amendment 1 adoption
+
+Next froze revision 1 amendment 1 at `a22773e89f6a04bfcb3006342c10da84fd1217cb` on 2026-12-02. The exact design Git blob is `777e94c40eb613f293701019f4b1f3fee5012310`. Files under `research/amendment1/` were copied directly from that commit's Git objects, including the closed release schemas and synthetic examples. They supersede the changed portions of the original frozen copy.
+
+Dart adopts required `stdinPresent`, the explicit no-JSONL fixed diagnostic/exit-2 preaccept rejection, accepted-before-semantic-errors after trusted correlation, Next-only installed snapshot verification, and independently validated selectedABI+common layouts. OHOS integration adopts the amended authentication/scalar/generation/digest/expiry fields.
+
+Release section 13.2.1 now has candidate, reusable Next gate and promotion jobs in one run/attempt. Candidate and final contain the same original APK/provenance/checksum bytes. Gate uses test-signed copies and compares payloads. Final promotion must use the adopted closed schema and authenticated direct workflow outputs, not a Dart-specific substitute receipt. Exact green Core, Next harness, action and attestation verifier pins are still pending. Synthetic examples are not evidence.
+
+Root sent exact-SHA ACK to w6D:p1 and forwarded the new authority to p2/p3/p5/p6. Independent native and package preparation continues; publication and availability remain gated.

@@ -37,7 +37,7 @@ SDK lock and existing per-ABI staging remain the inputs. Both ABI ELF inventorie
 
 ## Dependencies and availability
 
-Independent packaging and driver preparation are permitted before Core S3. Keep the current Core pin until w6A:p1 delivers a green merge receipt. Do not invent exported symbols or duplicate its shared codec in Dart/ArkTS. No full availability claim or acceptance closure without Next UID execution and Core/OHOS integration. Report any contradiction to w6D:p1 before changing the frozen schema.
+Independent packaging and driver preparation are permitted before Core S3. Keep the current Core pin until w6A:p1 delivers a green merge receipt. Do not invent exported symbols or duplicate its shared codec in Dart/ArkTS. Adopt amendment 1 release schemas from `research/amendment1/release-gate/`. No full availability claim or acceptance closure without Next UID execution and Core/OHOS integration. Report any contradiction to w6D:p1 before changing the frozen schema.
 
 ## Review and rollback
 
