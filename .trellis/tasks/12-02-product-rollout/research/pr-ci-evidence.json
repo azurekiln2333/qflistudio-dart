@@ -1,0 +1,376 @@
+{
+  "schema": 1,
+  "observed_at_utc": "2026-12-02T03:16:22.8750002Z",
+  "pr": 1,
+  "source_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+  "merge_sha": "411c93e9d3538d0648316d8540a8ff766100eb0d",
+  "core_sha": "8e031313ffc8d531c5a6b4d131f721f35da04c86",
+  "workflow_count": 6,
+  "job_count": 14,
+  "artifact_count": 30,
+  "runs": [
+    {
+      "run_id": 46794753962,
+      "workflow": "Cloud source and tooling checks",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794753962",
+      "jobs": [
+        {
+          "databaseId": 143165969850,
+          "name": "Windows archive and NTFS junction boundaries",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165970065,
+          "name": "check",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": []
+    },
+    {
+      "run_id": 46794753888,
+      "workflow": "Apple applications and native dependencies",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794753888",
+      "jobs": [
+        {
+          "databaseId": 143165969682,
+          "name": "iOS ARM64 unsigned archive and native frameworks",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165969967,
+          "name": "macOS arm64 SDK and application",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165970368,
+          "name": "macOS x64 SDK and application",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": 15566325874,
+          "name": "intermediates-macos-arm64",
+          "digest": "sha256:037a72aeb7447b537612dd3417903304e5478cbf9afd9485b36a46e9532482c0",
+          "size_in_bytes": 101016492,
+          "expired": false
+        },
+        {
+          "id": 15566295981,
+          "name": "installer-macos-arm64",
+          "digest": "sha256:302b5923181c0b6b4cdb9f32bfa6ec94b25fa78a123f94caf1b921e320057a0d",
+          "size_in_bytes": 254662385,
+          "expired": false
+        },
+        {
+          "id": 15566061092,
+          "name": "intermediates-ios-arm64",
+          "digest": "sha256:ee1f4197c3366e9663c670a07e3d977307d43fb772f840967cc554932155fcd8",
+          "size_in_bytes": 88112943,
+          "expired": false
+        },
+        {
+          "id": 15565846353,
+          "name": "installer-ios-arm64-unsigned",
+          "digest": "sha256:8617283c9d6d5a39947de8dc1cdc588a27845fecb470036fab662bfb0dcca090",
+          "size_in_bytes": 16194997,
+          "expired": false
+        },
+        {
+          "id": 15565785665,
+          "name": "app-ios-arm64-unsigned-xcarchive",
+          "digest": "sha256:ba6757dc2be6947c61948ef91bcb5dd6e8f284ec96ab1a38c76d3b4d8a9a0b16",
+          "size_in_bytes": 54645980,
+          "expired": false
+        },
+        {
+          "id": 15565751730,
+          "name": "app-macos-arm64",
+          "digest": "sha256:8815d085fcc145e6b31db9dba7a356796264dec37a33e7d29059b026839fc988",
+          "size_in_bytes": 226330400,
+          "expired": false
+        },
+        {
+          "id": 15565397045,
+          "name": "native-ios-arm64-frameworks",
+          "digest": "sha256:053659e8f3421ce2f75e67bb1e7f9caca8f68f1f0054c11766c7ea1b717815fb",
+          "size_in_bytes": 16354333,
+          "expired": false
+        },
+        {
+          "id": 15564997525,
+          "name": "native-macos-arm64",
+          "digest": "sha256:9d85865dfd82f3ff075cc39ced24aa53de66804a2a72c175d354f35bf8d7dff4",
+          "size_in_bytes": 210475752,
+          "expired": false
+        },
+        {
+          "id": 15564498390,
+          "name": "intermediates-macos-x64",
+          "digest": "sha256:f0b3e1f878c9e2df3f02bc1231a3646a7468f7f8ba174ccb7edce5852d049ba4",
+          "size_in_bytes": 104369069,
+          "expired": false
+        },
+        {
+          "id": 15564471610,
+          "name": "native-macos-x64",
+          "digest": "sha256:5b499d71bfb599c1bf6737be5cc0e4cd6997be66965359063b633593003eac90",
+          "size_in_bytes": 211392954,
+          "expired": false
+        },
+        {
+          "id": 15563768857,
+          "name": "installer-macos-x64",
+          "digest": "sha256:be8e4d63eb3a7a7c170a167b39c86a86fb27cdea617970385114bb97bbc959ac",
+          "size_in_bytes": 259883914,
+          "expired": false
+        },
+        {
+          "id": 15563154447,
+          "name": "app-macos-x64",
+          "digest": "sha256:21cebf963af2535f6908d43448c1597001d3ab5ee9bf6eb3f13ae82c14702e0f",
+          "size_in_bytes": 229859641,
+          "expired": false
+        }
+      ]
+    },
+    {
+      "run_id": 46794753814,
+      "workflow": "Android native SDK",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794753814",
+      "jobs": [
+        {
+          "databaseId": 143165969448,
+          "name": "Package x86_64",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165970002,
+          "name": "Package arm64-v8a",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": 15562984801,
+          "name": "native-android-arm64-v8a",
+          "digest": "sha256:7498d7f64cfc1704ba6687744157c4794f94c42ba8c33e8789fb6b5937159beb",
+          "size_in_bytes": 149880582,
+          "expired": false
+        },
+        {
+          "id": 15562839892,
+          "name": "native-android-x86_64",
+          "digest": "sha256:5b87f0e17f8b20e4b3891089738675bfed16292f5b7ed078da0713c580b9ed3e",
+          "size_in_bytes": 208302630,
+          "expired": false
+        }
+      ]
+    },
+    {
+      "run_id": 46794753762,
+      "workflow": "Archive native SDK inputs",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794753762",
+      "jobs": [
+        {
+          "databaseId": 143165970039,
+          "name": "Verify x86_64 pinned input",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165970615,
+          "name": "Verify arm64-v8a pinned input",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": []
+    },
+    {
+      "run_id": 46794754074,
+      "workflow": "OHOS application and native libraries",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794754074",
+      "jobs": [
+        {
+          "databaseId": 143165970356,
+          "name": "OHOS ARM64 unsigned HAP, APP and native libraries",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": 15564561752,
+          "name": "app-ohos-arm64-unsigned",
+          "digest": "sha256:07e8e9f6df3626190b7f9eb4dec6e469f9e590a0e75c72f82a28d004e6579617",
+          "size_in_bytes": 40224204,
+          "expired": false
+        },
+        {
+          "id": 15563963064,
+          "name": "native-ohos-arm64-libraries",
+          "digest": "sha256:345a6effe7666d62cb23b16df621ca801dfff72e0df0223a049c3422d3df5516",
+          "size_in_bytes": 16640654,
+          "expired": false
+        },
+        {
+          "id": 15563908136,
+          "name": "intermediates-ohos-arm64",
+          "digest": "sha256:f7c09622a1c57139c90363e7c5f6157ba2081a5939baf2e151a0779fc57038d4",
+          "size_in_bytes": 153987153,
+          "expired": false
+        }
+      ]
+    },
+    {
+      "run_id": 46794753751,
+      "workflow": "Android Windows Linux applications",
+      "head_sha": "6f67910f95239c99ba02271abca0a11aa04fa38d",
+      "conclusion": "success",
+      "url": "https://github.com/azurekiln2333/qflistudio-dart/actions/runs/46794753751",
+      "jobs": [
+        {
+          "databaseId": 143165968981,
+          "name": "android-arm64-v8a",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165969324,
+          "name": "linux-x64",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165969327,
+          "name": "windows-x64",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "databaseId": 143165969464,
+          "name": "android-x86_64",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": 15565595537,
+          "name": "intermediates-android-arm64-v8a",
+          "digest": "sha256:931c7cdd1dde33551bce7256d115be6e447008134d919e18157294e15cf0add3",
+          "size_in_bytes": 730018472,
+          "expired": false
+        },
+        {
+          "id": 15565317781,
+          "name": "native-linux-x64",
+          "digest": "sha256:7b3ec56ff84a5ea3d6de7c6ede1146823c81d113c111b59cc6c9c8398c99ee58",
+          "size_in_bytes": 226593789,
+          "expired": false
+        },
+        {
+          "id": 15565105212,
+          "name": "app-windows-x64",
+          "digest": "sha256:0ff2abe4c8ced4661917d10792f360772171fcd2507e85cda1f7ff10e165fec0",
+          "size_in_bytes": 228278034,
+          "expired": false
+        },
+        {
+          "id": 15565079932,
+          "name": "intermediates-linux-x64",
+          "digest": "sha256:e2b111820d20d3810ccf8e783ac1d3ce63f9b77b193dff943bc4928225dfc9be",
+          "size_in_bytes": 32202919,
+          "expired": false
+        },
+        {
+          "id": 15565037720,
+          "name": "host-checks-linux-x64",
+          "digest": "sha256:bd651c63429e16f807625aca1fc4b48c472ba415469980674de8b08137509b5a",
+          "size_in_bytes": 5620,
+          "expired": false
+        },
+        {
+          "id": 15564748204,
+          "name": "app-linux-x64",
+          "digest": "sha256:e5a906c2ec0bec5999741520e7a982ae4e7cd5203ddcf6cd2955363294aa1554",
+          "size_in_bytes": 252235429,
+          "expired": false
+        },
+        {
+          "id": 15564488559,
+          "name": "installer-windows-x64",
+          "digest": "sha256:bc6de3d6b4e44982e191f0ae14259457d0811f92b1395dab5b349ffe3416f378",
+          "size_in_bytes": 167522680,
+          "expired": false
+        },
+        {
+          "id": 15564439105,
+          "name": "installer-linux-x64",
+          "digest": "sha256:c49aa3647d63cc68c72442497b546d6f75462491826ede36c24f7aa9e1295e40",
+          "size_in_bytes": 172565960,
+          "expired": false
+        },
+        {
+          "id": 15563918651,
+          "name": "intermediates-windows-x64",
+          "digest": "sha256:6420717712e910d549fd3970d7d888aa17ab8d2da424dab1948a10f248514d78",
+          "size_in_bytes": 32793375,
+          "expired": false
+        },
+        {
+          "id": 15563498045,
+          "name": "native-windows-x64",
+          "digest": "sha256:145c8b8d7bdb205ddda49359a9d984bfb1466b66608b248da8d0ab2d918c5a2b",
+          "size_in_bytes": 208900946,
+          "expired": false
+        },
+        {
+          "id": 15563449483,
+          "name": "app-android-x86_64",
+          "digest": "sha256:6fded07e22b47c01d9849ac5f860a1b0725a6f1e9658df528f6771970961c05d",
+          "size_in_bytes": 222704068,
+          "expired": false
+        },
+        {
+          "id": 15563394640,
+          "name": "app-android-arm64-v8a",
+          "digest": "sha256:fc5f3be1f2a9cd2b6b4bc4bf404428862b3f411118220baba9d267f2483387c1",
+          "size_in_bytes": 163381562,
+          "expired": false
+        },
+        {
+          "id": 15563294865,
+          "name": "intermediates-android-x86_64",
+          "digest": "sha256:1f8be565b6136ed9ce227a5569121cef3765786eed1a2ca6f7af726adf8c0245",
+          "size_in_bytes": 914311263,
+          "expired": false
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Android APKs use debug signatures; production signing belongs to qflistudio-release.",
+    "OHOS HAP and APP are unsigned; store and device acceptance remain open.",
+    "Apple signing/notarization and physical-device execution are separate gates."
+  ]
+}

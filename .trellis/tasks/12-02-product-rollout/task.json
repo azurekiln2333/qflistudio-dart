@@ -15,12 +15,12 @@
   "branch": "feat/product-rollout",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
-  "pr_url": null,
+  "commit": "411c93e9d3538d0648316d8540a8ff766100eb0d",
+  "pr_url": "https://github.com/azurekiln2333/qflistudio-dart/pull/1",
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "PR accepted after 6 workflows, 14 successful jobs and 30 artifacts at 6f67910. All non-main branch tips are merged and refs retired. User icons preserved. Final bookkeeping SHA CI remains a delivery gate.",
   "meta": {}
 }
