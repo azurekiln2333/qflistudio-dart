@@ -199,3 +199,43 @@ Root must publish via the gate, compare both clones, obtain the target ACK and
 record exact-SHA CI in the orchestra receipt. The cleanup check remains
 read-only. No local builds, tests, analyzers, installs, artifact downloads,
 deletions, ACL changes or WSL operations ran during this session.
+
+
+## Session 6: Complete product rollout and three user guides
+<!-- trellis-session: v=2 fp=e81252d1c8c341e9 -->
+
+**Date**: 2026-12-02
+**Task**: Complete product rollout and three user guides
+**Branch**: `main`
+
+### Summary
+
+Merge PR 1 after six successful workflows and fourteen jobs; preserve thirty artifact digests, user guides and Trellis evidence; retire merged branches and recycle the detached README worktree.
+
+### Main Changes
+
+- Publish the release artifact manifest and all Trellis 0.6.17 integrations.
+- Rewrite English, Simplified Chinese and Traditional Chinese user guides; retain developer notes.
+- Preserve user icons and migration backups; keep only main branch refs.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `411c93e9d3538d0648316d8540a8ff766100eb0d` | feat(release): merge product rollout and user guides |
+| `6f67910f95239c99ba02271abca0a11aa04fa38d` | docs(readme): use consistent Chinese execution terminology |
+| `5434614` | docs(trellis): record rollout acceptance and branch retirement |
+
+### Testing
+
+- [OK] Hosted PR SHA 6f67910: runs 46794753962,46794753888,46794753814,46794753762,46794754074,46794753751 all success, 14 jobs and 30 artifacts.
+- [OK] No local builds, tests, analyzers, installation or artifact downloads.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Verify all six workflows on this final journal commit before the pane handoff; retain signing and device gates.
+- Wait for next w6D:p1 to freeze cross-app contracts before implementation.

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
-- **Last Active**: 2026-11-28
+- **Total Sessions**: 6
+- **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~201 | Active |
+| `journal-1.md` | ~241 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-12-02 | Complete product rollout and three user guides | `411c93e9d3538d0648316d8540a8ff766100eb0d`, `6f67910f95239c99ba02271abca0a11aa04fa38d`, `5434614` | `main` |
 | 5 | 2026-11-28 | Core consumer waves and hosted compatibility repairs | `2d3d12e`, `b51a848` | `main` |
 | 4 | 2026-11-27 | Published main, hosted builds and destination handoff | `f6cc154`, `59236e3` | `main` |
 | 3 | 2026-11-26 | GitHub workspace migration preservation checkpoint | `f885395`, `70c7a62`, `1f63032` | `ci/installer-packages` |
