@@ -13,3 +13,4 @@ Accepted 2026-12-02 by Dart coordinator w6M:p1.
 - Original main has user-owned `assets/app_icon.png` and `icon/`; this isolated worktree excludes those uncommitted changes.
 
 The frozen design takes precedence over older broad capability examples in the research or implementation prose. Dart advertises no OHOS Kernel compile/run and no analyze/format/preview without additional implementation proof.
+Readback correction: the mutable Next worktree changed after the earlier inventory. The initial copied file had blob f5f88acf439c2212c867542addb5f2062283cb9b. It was replaced from the immutable Git object before any implementation dispatch; current portable copy hashes to b7383a70080e4b1b68de7a11bd3cecfbb5801691. Next was notified. Unapproved local amendments are not implementation authority. Read the full frozen file directly; context injection may truncate this long reference.
