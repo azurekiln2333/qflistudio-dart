@@ -1,6 +1,14 @@
-# qfli_dart
+# Archived English developer notes
 
-[简体中文](README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md)
+User documentation: [English](../README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
+
+These notes preserve the former English README at `314ed6b29b34dc4c78e3aa4b859d76dd2775fa40`.
+See [development.md](development.md) for the current developer entry point and implementation contracts.
+Builds, tests, analyzers, document checks, and dependency installation run only on GitHub-hosted runners.
+The private `qflistudio-release` repository handles production signing.
+This repository keeps no signing keys and produces unsigned or debug-signed packages.
+Local signing instructions below are historical records superseded by these rules.
+Evidence and pending items below describe the former README's baseline.
 
 This repository is a standalone Flutter app.
 Its product name is QFLIDartWing.
@@ -155,7 +163,7 @@ node --max-old-space-size=128 --test test/native_entry_ability_test.cjs
 Check the Chinese documents.
 
 ```powershell
-python scripts/ste-lint-zh.py README.md README.zh-Hant.md
+python scripts/ste-lint-zh.py docs/README.zh-CN.md docs/README.zh-TW.md
 ```
 
 ## Builds
@@ -163,7 +171,7 @@ python scripts/ste-lint-zh.py README.md README.zh-Hant.md
 Use these commands only in cloud workflows.
 Do not download SDKs or install dependencies locally.
 
-See [GitHub builds and downloads](GITHUB_BUILD.zh-CN.md) for cloud artifacts (Chinese).
+See [GitHub builds and downloads](../GITHUB_BUILD.zh-CN.md) for cloud artifacts (Chinese).
 
 Stage the SDK before an Android build.
 Replace both SDK directory placeholders.
@@ -198,7 +206,10 @@ The signed HAP is written to `build/ohos/hap/entry-default-signed.hap`.
 The signed APP is written to `build/ohos/app/ohos-default-signed.app`.
 Add `--no-codesign` when signing material is unavailable.
 
-## Signing and privacy
+## Historical signing and privacy instructions
+
+The following local signing instructions are retained as history.
+Production signing now runs through `qflistudio-release`.
 
 Keep private keys, certificates and passwords local.
 Do not commit them to the repository.
@@ -228,9 +239,9 @@ The final shared-core revision still needs review.
 
 The code in this repository is licensed under GNU GPL v3.0.
 Content with a separate license retains that license.
-See [LICENSE](LICENSE) for the full license text.
+See [LICENSE](../LICENSE) for the full license text.
 
 ## Third-party license
 
 The bundled `tom_d4rt` uses MIT.
-The license is kept at `vendor/tom_d4rt/LICENSE`.
+The license is kept at [vendor/tom_d4rt/LICENSE](../vendor/tom_d4rt/LICENSE).
