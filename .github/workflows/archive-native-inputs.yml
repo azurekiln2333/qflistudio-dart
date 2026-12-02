@@ -1,25 +1,23 @@
 name: Archive native SDK inputs
 
+# The original publishers of the `native-sdk-inputs-*` release remain in Git
+# history. This workflow is now a read-only verifier: it proves the pinned
+# release assets still match `packages.lock.json`. It never writes a release.
+
 on:
+  pull_request:
   workflow_dispatch:
   push:
-    branches: [ci/native-android-sdk]
-    paths: [.github/workflows/archive-native-inputs.yml]
+    branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: archive-native-inputs
-  cancel-in-progress: false
-
 jobs:
-  archive:
-    name: Preserve ${{ matrix.abi }} package
+  verify:
+    name: Verify ${{ matrix.abi }} pinned input
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -29,77 +27,49 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Download and verify the original Termux package
+      - name: Verify the pinned release asset bytes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ABI: ${{ matrix.abi }}
         run: |
+          set -euo pipefail
           python3 - <<'PY'
           import hashlib
           import json
           import os
-          import pathlib
-          import subprocess
-          import tarfile
-          import zipfile
-
-          lock = json.loads(pathlib.Path('native/dart-sdk/android/packages.lock.json').read_text())
-          package = lock['packages'][os.environ['ABI']]
-          source = lock['archiveProvenance']
-          artifact_id = package['sourceArtifactId']
-          artifact_path = f"repos/{source['repository']}/actions/artifacts/{artifact_id}"
-          metadata = json.loads(subprocess.check_output(['gh', 'api', artifact_path]))
-          assert not metadata['expired'], 'Upstream artifact expired'
-          assert metadata['workflow_run']['id'] == source['runId'], 'Wrong upstream run'
-          assert metadata['workflow_run']['head_sha'] == source['commit'], 'Wrong upstream commit'
-          archive = pathlib.Path(os.environ['RUNNER_TEMP']) / 'upstream.zip'
-          with archive.open('wb') as target:
-              subprocess.run(['gh', 'api', artifact_path + '/zip'], stdout=target, check=True)
-          filename = pathlib.PurePosixPath(package['filename']).name
-          with zipfile.ZipFile(archive) as zipped:
-              # Termux uploads a tar of debs inside the Actions artifact ZIP.
-              with zipped.open(metadata['name'] + '.tar') as tar_stream:
-                  with tarfile.open(fileobj=tar_stream, mode='r|') as tar:
-                      matches = []
-                      for member in tar:
-                          if member.name == 'debs/' + filename and member.isfile():
-                              matches.append(tar.extractfile(member).read())
-                      assert len(matches) == 1, 'Expected exactly one source package'
-                      data = matches[0]
-          digest = hashlib.sha256(data).hexdigest()
-          assert len(data) == package['size'], 'Source package size differs from lock'
-          assert digest == package['sha256'], 'Source package SHA256 differs from lock'
-          output = pathlib.Path(os.environ['RUNNER_TEMP']) / filename
-          output.write_bytes(data)
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write(f'PACKAGE_PATH={output}\n')
-              env.write(f'RELEASE_TAG=native-sdk-inputs-{lock["sdkVersion"]}\n')
-          print(f'Verified {filename}: {len(data)} bytes, SHA256 {digest}')
-          PY
-      - name: Archive verified package in the input release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
+          from pathlib import Path, PurePosixPath
           import subprocess
 
-          package = Path(os.environ['PACKAGE_PATH'])
+          lock = json.loads(Path('native/dart-sdk/android/packages.lock.json').read_text(encoding='utf-8'))
+          abi = os.environ['ABI']
+          package = lock['packages'][abi]
+          tag = f"native-sdk-inputs-{lock['sdkVersion']}"
           repo = os.environ['GITHUB_REPOSITORY']
-          tag = os.environ['RELEASE_TAG']
-          release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/releases/tags/{tag}']))
-          assets = [a for a in release['assets'] if a['name'] == package.name]
-          if assets:
-              digest = 'sha256:' + hashlib.sha256(package.read_bytes()).hexdigest()
-              assert len(assets) == 1 and assets[0]['digest'] == digest, 'Existing asset has different bytes'
-              assert assets[0]['size'] == package.stat().st_size, 'Existing asset has different size'
-              print('Identical verified input is already archived')
-          else:
-              subprocess.run(['gh', 'release', 'upload', tag, str(package), '--repo', repo], check=True)
+          name = PurePosixPath(package['filename']).name
+
+          release = json.loads(subprocess.check_output(
+              ['gh', 'api', f'repos/{repo}/releases/tags/{tag}'], text=True))
+          assert release['draft'] is False, f'{tag} is a draft'
+          assets = [asset for asset in release['assets'] if asset['name'] == name]
+          assert len(assets) == 1, f'Expected exactly one {name} asset in {tag}'
+          asset = assets[0]
+          assert asset['state'] == 'uploaded', f'{name} is not fully uploaded'
+          assert asset['size'] == package['size'], f'{name} size differs from the lock'
+          assert asset['digest'] == 'sha256:' + package['sha256'], f'{name} digest differs from the lock'
+
+          target = Path(os.environ['RUNNER_TEMP']) / name
+          with target.open('wb') as stream:
+              subprocess.run(['gh', 'api', '-H', 'Accept: application/octet-stream',
+                              f"repos/{repo}/releases/assets/{asset['id']}"], stdout=stream, check=True)
+          data = target.read_bytes()
+          assert len(data) == package['size'], f'{name} download size differs from the lock'
+          digest = hashlib.sha256(data).hexdigest()
+          assert digest == package['sha256'], f'{name} download digest differs from the lock'
+
+          print(f'Verified {tag}/{name}: {len(data)} bytes, SHA256 {digest}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(f'## {abi}\n\n`{tag}/{name}` matches `packages.lock.json`: '
+                            f'{len(data)} bytes, SHA256 `{digest}`.\n\n'
+                            'This job verifies the pinned asset without modifying the release.\n')
           PY
-          printf 'Archived verified package: `%s`\n' "$(basename "$PACKAGE_PATH")" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "branch": "main",
+  "android": {
+    "workflow": "application-build.yml",
+    "artifact": "app-android-*",
+    "files": ["*.apk"],
+    "applicationId": "com.azurekiln.qfli.dartwing"
+  },
+  "ohos": {
+    "workflow": "ohos-build.yml",
+    "artifact": "app-ohos-arm64-unsigned",
+    "bundleName": "com.azurekiln.qfli.dart",
+    "hap": ["*.hap"],
+    "app": ["*.app"]
+  }
+}

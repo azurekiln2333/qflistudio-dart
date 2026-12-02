@@ -11,10 +11,13 @@ and the upstream source archive hash. The recipe is
 `https://github.com/termux/termux-packages/blob/d0f94da1e578a0c9550a84d408bc8ed0003882ec/packages/dart/build.sh`.
 The original USTC mirror removed these pinned package versions. Packages now
 download from this repository's `native-sdk-inputs-3.13.5` prerelease assets.
-The **Archive native SDK inputs** workflow recovers the original packages from
-Termux run `36575536133`, then checks the existing sizes and SHA-256 hashes
-before uploading them. `archiveProvenance` and `sourceArtifactId` in the lock
-record the upstream evidence. The SDK version and package bytes stay unchanged.
+The original archive publisher recovered the packages from Termux run
+`36575536133` and verified their sizes and SHA-256 hashes before upload.
+`archiveProvenance` and `sourceArtifactId` in the lock retain that evidence.
+The **Archive native SDK inputs** workflow now verifies the existing release
+assets on PRs, main pushes and manual dispatch. It checks asset metadata and
+downloaded bytes against the lock without modifying the release.
+The SDK version and package bytes stay unchanged.
 SDK licenses and notices remain in the packaged data; no third-party SDK binary
 is tracked in Git. `prepare_sdk.sh` records its download URL in `source-url.txt`.
 
@@ -91,10 +94,11 @@ The workflow packages a prebuilt upstream SDK. It does not compile the C++ VM
 from source, produce an APK, or establish Android device runtime verification.
 
 The input prerelease keeps the original `.deb` files beyond Actions artifact
-retention. The archive workflow requires that prerelease to exist before it
-runs. Repeating it checks an existing asset's size and digest and skips an
-identical upload. It never replaces a different asset. Preserve this release
-when cleaning old build outputs.
+retention. The archive workflow requires that prerelease and both locked
+assets to exist. Missing assets, incomplete uploads, size differences and hash
+differences fail verification. The workflow has read-only permissions and
+never uploads or replaces assets. Preserve this release when cleaning old
+build outputs.
 
 ## Installed layout and execution
 

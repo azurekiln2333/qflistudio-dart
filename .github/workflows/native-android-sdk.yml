@@ -3,10 +3,8 @@ name: Android native SDK
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - .github/workflows/native-android-sdk.yml
-      - native/dart-sdk/android/**
   push:
+    branches: [main]
     paths:
       - .github/workflows/native-android-sdk.yml
       - native/dart-sdk/android/**
