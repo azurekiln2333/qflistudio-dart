@@ -1,0 +1,8 @@
+{"file":".trellis/spec/backend/dart-native-runtime.md","reason":"Reuse SDK identity and real run/Kernel semantics"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Preserve real failures and cleanup"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Runtime proof and ownership boundaries; all checks hosted"}
+{"file":".trellis/spec/backend/release-artifacts.md","reason":"Packaging identity and signing evidence"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"One wire owner and explicit boundary validation"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Reuse staging and avoid duplicate policy"}
+{"file":".trellis/tasks/12-02-cross-app-toolchains/research/frozen-next-contract.md","reason":"Immutable accepted wire and packaging contract"}
+{"file":".trellis/tasks/12-02-cross-app-toolchains/research/freeze-receipt.md","reason":"Exact source authority and outstanding gates"}

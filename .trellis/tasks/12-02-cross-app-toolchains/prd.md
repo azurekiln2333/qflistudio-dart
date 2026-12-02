@@ -1,0 +1,37 @@
+# Dart cross-app toolchains
+
+## Goal
+
+Let QFLIStudio compile Dart source to Kernel and run Dart source or Kernel through an installed Android extension. On OHOS, let the existing Dart app receive authenticated requests and run source with its portable interpreter.
+
+## Authority and scope
+
+The user approved implementation on 2026-12-02. Next froze contract commit `8be1e97651bd7a3ebd64e1ef2018bd5328b8ee5c`; its design is the semantic authority. The portable verbatim copy is `research/frozen-next-contract.md`. Next integrated the documents at `f2f40db51cc9fa2fa9e87c75f24e3921548aae82`.
+
+Requirements:
+
+1. Publish one canonical capability document with both Android and OHOS profiles. Android advertises only proven Kernel compile and source/Kernel run; OHOS advertises only portable source run. Do not advertise analyze, format, preview, or nested PATH until their owner gates pass.
+2. Provide real PIE action and ordinary Dart command adapters using the existing pinned Android SDK inputs. Preserve app behavior and SDK identities.
+3. Package one pure Android universal extension, `com.azurekiln.qfli.dart.toolchain`, with both arm64-v8a and x86_64. Include no Flutter, launcher, components, permissions, or code outside the installed native directory.
+4. Keep request, event, artifact, lease, byte limits, failure, cancellation, and CLI semantics identical to the frozen contract. Never run an old Kernel after compilation failure.
+5. Add the exact producer selector and same-run/attempt provenance specified in contract section 13. Upload the extension only after package and declared-action gates succeed.
+6. Integrate the shared Core codec, capability model, and authenticated OHOS receiver only after its owner supplies a green merged SHA and actual API receipt.
+7. Prove Android execution from the actual Next UID, same current signer set, API 29+, and an actual 16 KiB x86_64 runtime. Shell execution and host tests do not substitute for this gate.
+
+## Acceptance
+
+- Both PIE binaries and the SDK native payload pass ABI, entry/interpreter, dependency, and 16 KiB inspection on hosted runners.
+- Action/CLI parser parity, raw VM translation, finite stdin, output bounds, malformed requests, path confinement, real Kernel compile/run, errors and exit status are tested in GitHub Actions.
+- The universal APK has both ABI inventories. Final packaged native hashes, capabilities, manifest and metadata agree. Data archives contain no ELF.
+- The artifact is `qfli-toolchain-dart-android`, containing exactly one `packages/qfli-toolchain-dart-<version>-android-arm64-x64.apk`, `toolchain-provenance.json`, and `SHA256SUMS`.
+- Core integration uses an exact green commit. OHOS shared-source synchronization and authentication/cancel/limit cases pass hosted checks.
+- Next records successful real UID execution and signer/page-size evidence. Signing/device limitations are explicit.
+- Every code/workflow change is reviewed in a PR with all exact-head checks successful before merge. Final main workflows succeed; temporary worktrees are preserved in ARecyclerBin after merge and branch retirement.
+
+## Boundaries
+
+This task does not upgrade SDK inputs, change the language app identity, add package installation, execute writable-private ELF, implement the Next supervisor, modify shared Core, or claim OHOS Kernel support. Local builds, tests, analyzers, linters, formatters, installation and downloads remain forbidden. User icon changes stay in the original checkout.
+
+## Dependencies
+
+Core owner w6A:p1 has accepted ownership and will deliver the merged implementation SHA and entry points. The current Core pin remains `8e031313ffc8d531c5a6b4d131f721f35da04c86` until that receipt. Next owner w6D:p1 owns the host supervisor and real UID execution harness. Independent native and packaging preparation can proceed now.
