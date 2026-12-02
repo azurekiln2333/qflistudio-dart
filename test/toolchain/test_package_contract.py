@@ -1,0 +1,322 @@
+"""Pure package-contract tests. Intended for the hosted Linux test job only."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tool" / "ci"))
+import package_android_toolchain as package  # noqa: E402
+
+from fixtures import (make_package_fixture, make_sdk_tar, sha256, synthetic_elf,
+                      write_apk_fixture, write_zip)  # noqa: E402
+
+
+CAPABILITIES = json.loads((ROOT / "toolchain" / "capabilities.json").read_text(encoding="utf-8"))
+
+
+class StrictJsonAndCapabilityTests(unittest.TestCase):
+    def test_canonical_json_recursively_sorts_keys_and_keeps_array_order(self) -> None:
+        value = {"z": [{"b": 2, "a": "é"}], "a": [3, 1]}
+        self.assertEqual(package.canonical_json(value), b'{"a":[3,1],"z":[{"a":"é","b":2}]}')
+
+    def test_json_rejects_duplicate_keys_float_invalid_utf8_bom_and_nul(self) -> None:
+        for raw in (
+            b'{"schema":1,"schema":1}',
+            b'{"revision":1.0}',
+            b'{"value":"\xed\xa0\x80"}',
+            b'\xef\xbb\xbf{}',
+            b'{"value":"\\u0000"}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(package.PackageError):
+                package.parse_json(raw, "fixture")
+
+    def test_json_rejects_surrogates_and_nonfinite_numbers(self) -> None:
+        for raw in (b'{"x":"\\ud800"}', b'{"x":NaN}', b'{"x":Infinity}'):
+            with self.subTest(raw=raw), self.assertRaises(package.PackageError):
+                package.parse_json(raw, "fixture")
+
+    def test_valid_frozen_dual_platform_capability_document(self) -> None:
+        self.assertEqual(package.validate_capabilities(CAPABILITIES), CAPABILITIES)
+        canonical = package.canonical_json(CAPABILITIES)
+        self.assertLessEqual(len(canonical), package.MAX_CAPABILITY_BYTES)
+
+    def test_capabilities_reject_unknown_fields_enums_and_duplicate_actions(self) -> None:
+        unknown_field = json.loads(json.dumps(CAPABILITIES))
+        unknown_field["future"] = True
+        unknown_enum = json.loads(json.dumps(CAPABILITIES))
+        unknown_enum["platforms"]["android"]["actions"][0]["mode"] = "shell"
+        duplicate_action = json.loads(json.dumps(CAPABILITIES))
+        duplicate_action["platforms"]["android"]["actions"].append(
+            json.loads(json.dumps(duplicate_action["platforms"]["android"]["actions"][0]))
+        )
+        duplicate_values = json.loads(json.dumps(CAPABILITIES))
+        duplicate_values["platforms"]["android"]["actions"][0]["inputs"] = ["source", "source"]
+        for value in (unknown_field, unknown_enum, duplicate_action, duplicate_values):
+            with self.subTest(value=value), self.assertRaises(package.PackageError):
+                package.validate_capabilities(value)
+
+
+class PathAndZipBoundaryTests(unittest.TestCase):
+    def test_canonical_path_rejects_links_traversal_and_ambiguous_components(self) -> None:
+        self.assertEqual(package.canonical_path("dart-sdk/lib/core.dart", "path"), "dart-sdk/lib/core.dart")
+        for value in ("", "/absolute", "C:/drive", "dart-sdk/../escape", "dart-sdk//file", "dart-sdk/./file", r"dart-sdk\\file", "dart-sdk/file\x00"):
+            with self.subTest(value=value), self.assertRaises(package.PackageError):
+                package.canonical_path(value, "path")
+
+    def test_path_set_catches_duplicate_and_nonadjacent_prefix_conflict(self) -> None:
+        with self.assertRaises(package.PackageError):
+            package.check_path_set(["dart-sdk/a", "dart-sdk/a-keep", "dart-sdk/a/file"], "regression")
+        with self.assertRaises(package.PackageError):
+            package.check_path_set(["same", "same"], "duplicate")
+        with self.assertRaises(package.PackageError):
+            package.check_path_set(["root/dir", "root/dir/file"], "prefix")
+
+    def test_selected_abi_plus_common_file_link_conflicts_are_rejected(self) -> None:
+        files = [{"abi": "common", "path": "dart-sdk/a"}]
+        links = [{"abi": "x86_64", "path": "dart-sdk/a/file"}]
+        with self.assertRaises(package.PackageError):
+            package.validate_asset_layout(files, links)
+        with self.assertRaises(package.PackageError):
+            package.validate_asset_layout([], [
+                {"abi": "arm64-v8a", "path": "dart-sdk/a"},
+                {"abi": "arm64-v8a", "path": "dart-sdk/a/file"},
+            ])
+
+    def test_cross_exclusive_abi_duplicate_path_is_allowed(self) -> None:
+        package.validate_asset_layout(
+            [{"abi": "arm64-v8a", "path": "dart-sdk/lib"}],
+            [{"abi": "x86_64", "path": "dart-sdk/lib", "nativeFile": "libdart.so"}],
+        )
+
+    def test_zip_rejects_traversal_duplicate_symlink_and_embedded_elf(self) -> None:
+        bad_cases = (
+            [("../escape", b"x")],
+            [("dart/file", b"a"), ("dart/file", b"b")],
+            [("dart/link", b"target")],
+            [("dart/native.so", b"\x7fELFnot-data")],
+        )
+        for index, entries in enumerate(bad_cases):
+            with self.subTest(entries=entries), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / f"{index}.zip"
+                write_zip(path, entries, symlink_name="dart/link" if index == 2 else None)
+                with self.assertRaises(package.PackageError):
+                    package.zip_regular_entries(path, check_elf=True)
+
+    def test_data_archive_canonicalizer_sorts_and_rechecks_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source.zip"
+            target = Path(temp) / "canonical.zip"
+            write_zip(source, [("z/file", b"z"), ("a/file", b"a")])
+            records = [
+                {"path": "z/file", "size": 1, "sha256": sha256(b"z")},
+                {"path": "a/file", "size": 1, "sha256": sha256(b"a")},
+            ]
+            package.canonicalize_data_archive(source, target, records)
+            actual = package.zip_regular_entries(target, check_elf=True, require_sorted=True)
+            self.assertEqual([item["path"] for item in actual], ["a/file", "z/file"])
+            self.assertEqual({item["path"]: item["sha256"] for item in actual}, {item["path"]: item["sha256"] for item in records})
+
+
+class ElfBoundaryTests(unittest.TestCase):
+    def _inspect(self, data: bytes, abi: str = "x86_64") -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "fixture.elf"
+            path.write_bytes(data)
+            return package.inspect_elf(path, abi)
+
+    def test_synthetic_pie_has_entry_interpreter_and_16k_load(self) -> None:
+        info = self._inspect(synthetic_elf("x86_64", kind="pie", needed=("libc.so",)))
+        self.assertEqual(info["kind"], "pie")
+        self.assertEqual(info["interpreter"], "/system/bin/linker64")
+        self.assertEqual(info["needed"], ["libc.so"])
+
+    def test_elf_rejects_wrong_abi_and_entry_beyond_file_backed_executable_segment(self) -> None:
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie"), abi="arm64-v8a")
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie", entry_outside_file_bytes=True))
+
+    def test_elf_rejects_textrel_and_unapproved_runpath(self) -> None:
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="shared", textrel=True))
+        for tag in (package.ElfReader.DT_RPATH, package.ElfReader.DT_RUNPATH):
+            with self.subTest(tag=tag), self.assertRaises(package.PackageError):
+                self._inspect(synthetic_elf("x86_64", kind="shared", search_tag=tag, search_path="/tmp/untrusted"))
+
+    def test_elf_rejects_unaligned_load_and_wrong_interpreter(self) -> None:
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie", load_alignment=4096))
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie", interpreter="/lib64/ld-linux.so.2"))
+
+
+class SdkInventoryTests(unittest.TestCase):
+    def test_locked_sdk_inspector_repairs_approved_alias_and_omits_sym(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            package_path = Path(temp) / "fixture.deb"
+            package_path.write_bytes(b"dpkg-deb input placeholder")
+            stream = io.BytesIO(make_sdk_tar())
+
+            class FakeProcess:
+                stdout = stream
+                returncode = 0
+
+                def wait(self) -> int:
+                    return 0
+
+                def kill(self) -> None:
+                    raise AssertionError("unexpected kill")
+
+            with mock.patch.object(package.subprocess, "Popen", return_value=FakeProcess()):
+                inventory = package.inspect_sdk_package(package_path)
+            alias = "lib/_internal/vm_platform_strong.dill"
+            target = "lib/_internal/vm_platform.dill"
+            self.assertEqual(inventory[alias], inventory[target])
+            self.assertNotIn("lib/_internal/kernel.sym", inventory)
+
+    def test_stage_inventory_compares_exact_native_and_data_bytes(self) -> None:
+        native = b"android ELF bytes"
+        data = b"vm platform data"
+        package_records = {
+            "bin/dartvm": {"elf": True, "size": len(native), "sha256": sha256(native)},
+            "lib/core/core.dart": {"elf": False, "size": len(data), "sha256": sha256(data)},
+        }
+        stage = {"libraries": [{"path": "bin/dartvm", "library": "libdartvm.so"}]}
+        entries = [{"path": "lib/core/core.dart", "size": len(data), "sha256": sha256(data)}]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "libdartvm.so").write_bytes(native)
+            package.verify_sdk_stage_sources(package_records, stage, entries, root, "x86_64")
+            with self.assertRaises(package.PackageError):
+                package.verify_sdk_stage_sources(package_records, stage, entries[:-1], root, "x86_64")
+
+
+class CompletePackageInventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="qfli-package-inventory-")
+        self.root = Path(self.temp.name)
+        self.fixture = make_package_fixture(self.root, package, CAPABILITIES)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_complete_dual_abi_manifest_and_canonical_apk_inventory(self) -> None:
+        prepared_dir = self.fixture["preparedDir"]
+        manifest = self.fixture["manifest"]
+        package.validate_installed_manifest(manifest, self.fixture["prepared"], prepared_dir)
+        apk = self.root / "complete.apk"
+        write_apk_fixture(apk, self.fixture)
+        report = package.check_apk_payload(apk, prepared_dir, self.fixture["prepared"])
+        self.assertEqual(report["abis"], ["arm64-v8a", "x86_64"])
+        self.assertEqual(report["nativeFiles"], 8)
+        self.assertEqual(report["assetFiles"], 4)
+        self.assertEqual(report["apkSha256"], sha256(apk.read_bytes()))
+
+    def test_manifest_rejects_archive_file_mismatch_and_missing_abi(self) -> None:
+        for mutation in ("wrong_archive", "missing_abi"):
+            fixture = make_package_fixture(self.root / mutation, package, CAPABILITIES)
+            manifest = fixture["manifest"]
+            if mutation == "wrong_archive":
+                manifest["assets"]["files"][0]["source"]["archive"] = "unknown-sdk-archive"
+            else:
+                manifest["nativeFiles"] = [item for item in manifest["nativeFiles"]
+                                           if item["abi"] != "arm64-v8a"]
+                fixture["prepared"]["nativeFiles"] = manifest["nativeFiles"]
+            with self.subTest(mutation=mutation), self.assertRaises(package.PackageError):
+                package.validate_installed_manifest(manifest, fixture["prepared"], fixture["preparedDir"])
+
+    def test_apk_rejects_post_inventory_native_byte_change(self) -> None:
+        apk = self.root / "changed.apk"
+        write_apk_fixture(apk, self.fixture)
+        original = self.fixture["prepared"]["nativeFiles"][0]
+        replacement = synthetic_elf(original["abi"], kind="pie", needed=("libc.so",))
+        with zipfile.ZipFile(apk, "a") as archive:
+            archive.writestr(f"lib/{original['abi']}/{original['file']}", replacement)
+        with self.assertRaises(package.PackageError):
+            package.check_apk_payload(apk, self.fixture["preparedDir"], self.fixture["prepared"])
+
+
+class StrictMetadataTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="qfli-metadata-")
+        self.root = Path(self.temp.name)
+        self.prepared = {
+            "longVersionCode": "1",
+            "toolchainVersion": "1.0.0",
+            "capabilities": CAPABILITIES,
+        }
+        self.metadata = {
+            "protocol": package.PROTOCOL,
+            "language": "dart",
+            "version": "1.0.0",
+            "actions": '["compile","run"]',
+            "commands": '{"dart":"libqfli_dart_command.so"}',
+            "assetsVersion": "dart-sdk-3.13.5-r1",
+            "manifest": package.MANIFEST_ASSET,
+        }
+        self.apk = self.root / "fixture.apk"
+        self.apk.write_bytes(b"not executed by check_compiled_manifest")
+        self.apkanalyzer = self.root / "apkanalyzer"
+        self.apkanalyzer.write_text("fixture executable placeholder", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def manifest_xml(self, metadata: dict[str, str] | None = None, *,
+                     root_children: str = "", app_children: str = "") -> str:
+        values = self.metadata if metadata is None else metadata
+        meta = "".join(
+            f'<meta-data android:name="{package.METADATA_PREFIX}{key}" android:value="{value}" />'
+            for key, value in values.items()
+        )
+        return (
+            f'<manifest xmlns:android="{package.ANDROID_NS}" package="{package.ANDROID_PACKAGE}" '
+            'android:versionCode="1" android:versionName="1.0.0">'
+            f'{root_children}<application android:hasCode="false" android:extractNativeLibs="true">'
+            f'{meta}{app_children}</application></manifest>'
+        )
+
+    def check_xml(self, xml: str) -> dict[str, str]:
+        with mock.patch.object(package, "command_output", return_value=xml):
+            return package.check_compiled_manifest(self.apk, self.prepared, self.apkanalyzer)
+
+    def test_exact_package_identity_and_complete_metadata_are_required(self) -> None:
+        self.assertEqual(self.check_xml(self.manifest_xml()), self.metadata)
+        bad_package = self.manifest_xml().replace(package.ANDROID_PACKAGE, "com.example.other")
+        with self.assertRaises(package.PackageError):
+            self.check_xml(bad_package)
+        wrong_command = dict(self.metadata, commands='{"dart":"libqfli_dartvm.so"}')
+        with self.assertRaises(package.PackageError):
+            self.check_xml(self.manifest_xml(wrong_command))
+
+    def test_rejects_permissions_components_and_unowned_metadata(self) -> None:
+        for xml in (
+            self.manifest_xml(root_children="<uses-permission android:name=\"android.permission.INTERNET\" />"),
+            self.manifest_xml(app_children="<service android:name=\"bad.Service\" />"),
+            self.manifest_xml(app_children="<meta-data android:name=\"unowned\" android:value=\"x\" />"),
+        ):
+            with self.subTest(xml=xml), self.assertRaises(package.PackageError):
+                self.check_xml(xml)
+
+    def test_duplicate_and_oversized_metadata_are_rejected(self) -> None:
+        duplicate = self.manifest_xml().replace(
+            "</application>",
+            f'<meta-data android:name="{package.METADATA_PREFIX}language" android:value="dart" /></application>',
+        )
+        with self.assertRaises(package.PackageError):
+            self.check_xml(duplicate)
+        oversized = dict(self.metadata, version="v" * (16 * 1024 + 1))
+        with self.assertRaises(package.PackageError):
+            self.check_xml(self.manifest_xml(oversized))

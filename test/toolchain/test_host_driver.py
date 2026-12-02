@@ -1,0 +1,442 @@
+"""Black-box host boundary tests using a synthetic VM, not a Dart SDK.
+
+These cases prove request/file/CLI translation and transport behavior on the
+host. They do not prove Android SDK execution, Android linker compatibility,
+Next's UID, or the device acceptance gate.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+HOST_BUILD = Path(os.environ["QFLI_TOOLCHAIN_HOST_BUILD"]).resolve(strict=True)
+BIN_DIR = HOST_BUILD / "bin"
+ACTION = BIN_DIR / "libqfli_toolchain.so"
+COMMAND = BIN_DIR / "libqfli_dart_command.so"
+FAKE_VM = BIN_DIR / "libqfli_dartvm.so"
+SESSION_ID = "0123456789abcdef0123456789abcdef"
+LEASE = {
+    "packageName": "com.azurekiln.qfli.dart.toolchain",
+    "longVersionCode": "1",
+    "abi": "x86_64",
+    "manifestSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+}
+KERNEL_MAGIC = b"\x90\xab\xcd\xef"
+
+
+FAKE_VM_SOURCE = r'''#!/usr/bin/env python3
+import pathlib
+import sys
+import time
+
+args = sys.argv[1:]
+if "--snapshot-kind=kernel" in args:
+    entry = pathlib.Path(args[-1])
+    snapshot = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--snapshot="))
+    program = entry.read_bytes()
+    if b"COMPILE_FAIL" in program:
+        sys.stderr.buffer.write(b"synthetic compiler failure\n")
+        raise SystemExit(7)
+    pathlib.Path(snapshot).write_bytes(b"\x90\xab\xcd\xef" + program)
+    sys.stdout.buffer.write(b"synthetic compiler output\n")
+    raise SystemExit(0)
+
+entry_index = next((index for index, arg in enumerate(args)
+                    if not arg.startswith("--") and not arg.startswith("-")), None)
+if entry_index is None:
+    sys.stderr.buffer.write(b"missing entry\n")
+    raise SystemExit(90)
+entry = pathlib.Path(args[entry_index])
+program = entry.read_bytes()
+if program.startswith(b"\x90\xab\xcd\xef"):
+    program = program[4:]
+for raw_line in program.splitlines():
+    line = raw_line.decode("utf-8", errors="replace")
+    if line.startswith("OUT:"):
+        sys.stdout.buffer.write(line[4:].encode("utf-8"))
+    elif line.startswith("ERR:"):
+        sys.stderr.buffer.write(line[4:].encode("utf-8"))
+    elif line == "ECHO_STDIN":
+        sys.stdout.buffer.write(sys.stdin.buffer.read())
+    elif line.startswith("RAWOUTHEX:"):
+        sys.stdout.buffer.write(bytes.fromhex(line[10:]))
+    elif line.startswith("FLOOD:"):
+        sys.stdout.buffer.write(b"x" * int(line[6:]))
+    elif line.startswith("SLEEP:"):
+        time.sleep(float(line[6:]))
+    elif line.startswith("EXIT:"):
+        raise SystemExit(int(line[5:]))
+    elif line == "ARGV":
+        import json
+        sys.stdout.buffer.write(json.dumps(args[entry_index + 1:], ensure_ascii=False).encode("utf-8"))
+
+if pathlib.Path("." , "sdk-probe").exists():
+    expected = pathlib.Path("sdk-probe").read_text(encoding="utf-8")
+    actual = __import__("os").environ.get("DART_SDK", "")
+    qfli = __import__("os").environ.get("QFLI_DART_SDK", "")
+    if actual != expected or qfli != expected:
+        sys.stderr.buffer.write(b"SDK environment mismatch\n")
+        raise SystemExit(91)
+raise SystemExit(0)
+'''
+
+
+def decode_events(stdout: bytes) -> list[dict[str, object]]:
+    lines = stdout.splitlines()
+    if not lines:
+        return []
+    events = [json.loads(line.decode("utf-8", errors="strict")) for line in lines]
+    for index, event in enumerate(events, start=1):
+        if event["protocol"] != "qfli-toolchain/1":
+            raise AssertionError(f"wrong protocol in event {index}")
+        if event["sessionId"] != SESSION_ID:
+            raise AssertionError(f"wrong sessionId in event {index}")
+        if event["seq"] != index:
+            raise AssertionError(f"non-contiguous sequence in event {index}")
+    if events[0]["event"] != "accepted":
+        raise AssertionError("accepted must be first correlated event")
+    if events[-1]["event"] not in ("done", "error"):
+        raise AssertionError("terminal event is missing")
+    if sum(event["event"] in ("done", "error") for event in events) != 1:
+        raise AssertionError("exactly one terminal event is required")
+    return events
+
+
+class HostDriverIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not ACTION.is_file() or not COMMAND.is_file():
+            raise RuntimeError(f"CMake host targets are missing under {BIN_DIR}")
+        if FAKE_VM.exists() or FAKE_VM.is_symlink():
+            raise RuntimeError(f"Refusing to replace an existing VM payload: {FAKE_VM}")
+        FAKE_VM.write_text(FAKE_VM_SOURCE, encoding="utf-8", newline="\n")
+        FAKE_VM.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if FAKE_VM.is_file() and not FAKE_VM.is_symlink():
+            FAKE_VM.unlink()
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="qfli-host-driver-")
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project"
+        self.assets = self.root / "assets"
+        self.sdk = self.assets / "dart-sdk"
+        self.session = self.root / "session"
+        self.output = self.session / "output"
+        for directory in (self.project, self.assets, self.session, self.sdk, self.output):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o700)
+        (self.project / "sdk-probe").write_text(str(self.sdk), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write_program(self, name: str, content: bytes | str) -> Path:
+        path = self.project / name
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        path.write_bytes(data)
+        path.chmod(0o600)
+        return path
+
+    def make_request(self, *, action: str = "run", entry: str = "main.dart",
+                     stdin_present: bool = False, argv: list[str] | None = None,
+                     timeout_ms: int = 5000) -> dict[str, object]:
+        return {
+            "protocol": "qfli-toolchain/1",
+            "sessionId": SESSION_ID,
+            "action": action,
+            "language": "dart",
+            "projectRoot": str(self.project),
+            "entry": entry,
+            "outputDir": str(self.output),
+            "assetsRoot": str(self.assets),
+            "timeoutMs": timeout_ms,
+            "stdinPresent": stdin_present,
+            "argv": [] if argv is None else argv,
+            "lease": dict(LEASE),
+        }
+
+    def write_request(self, value: dict[str, object] | bytes) -> Path:
+        path = self.session / "request.json"
+        raw = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode("utf-8")
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        return path
+
+    def invoke_action(self, request: dict[str, object] | bytes,
+                      stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        request_path = self.write_request(request)
+        return subprocess.run(
+            [str(ACTION), "--qfli-request", str(request_path)],
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=10,
+        )
+
+    def invoke_command(self, *args: str, cwd: Path | None = None,
+                       sdk: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+        environment = os.environ.copy()
+        if sdk is not None:
+            environment["DART_SDK"] = str(sdk)
+            environment["QFLI_DART_SDK"] = str(sdk)
+        return subprocess.run(
+            [str(COMMAND), *args],
+            cwd=cwd or self.project,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=10,
+        )
+
+    def test_action_run_emits_correlated_events_and_forwards_finite_stdin(self) -> None:
+        self.write_program("main.dart", "OUT:before|\nECHO_STDIN\nERR:warning\n")
+        completed = self.invoke_action(self.make_request(stdin_present=True), b"input\x00bytes")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        events = decode_events(completed.stdout)
+        self.assertEqual(events[0]["lease"], LEASE)
+        self.assertEqual("".join(str(event["text"]) for event in events if event["event"] == "stdout"),
+                         "before|input\x00bytes")
+        self.assertEqual("".join(str(event["text"]) for event in events if event["event"] == "stderr"),
+                         "warning")
+        self.assertEqual(events[-1]["event"], "done")
+        self.assertEqual(events[-1]["exitCode"], 0)
+
+    def test_action_rejects_untrusted_request_before_stdout_with_fixed_bounded_stderr(self) -> None:
+        request = self.make_request()
+        request["sessionId"] = "not-a-canonical-session"
+        completed = self.invoke_action(request)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, b"")
+        self.assertGreater(len(completed.stderr), 0)
+        self.assertLessEqual(len(completed.stderr), 4096)
+        self.assertNotIn(b"not-a-canonical-session", completed.stderr)
+
+    def test_action_rejects_a_supported_but_non_host_lease_abi_preaccept(self) -> None:
+        request = self.make_request()
+        request["lease"]["abi"] = "arm64-v8a"
+        completed = self.invoke_action(request)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, b"")
+        self.assertGreater(len(completed.stderr), 0)
+        self.assertLessEqual(len(completed.stderr), 4096)
+
+    def test_action_requires_owned_mode0600_single_link_request(self) -> None:
+        self.write_program("main.dart", "OUT:should-not-run\n")
+        request_path = self.write_request(self.make_request())
+        request_path.chmod(0o644)
+        result = subprocess.run([str(ACTION), "--qfli-request", str(request_path)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+        self.assertLessEqual(len(result.stderr), 4096)
+
+        request_path.chmod(0o600)
+        hardlink = self.session / "request-hardlink.json"
+        os.link(request_path, hardlink)
+        result = subprocess.run([str(ACTION), "--qfli-request", str(request_path)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+
+    def test_action_rejects_oversized_and_invalid_utf8_requests_preaccept(self) -> None:
+        for raw in (b" " * (64 * 1024 + 1), b"{\"invalid\":\"\xed\xa0\x80\"}"):
+            with self.subTest(length=len(raw)):
+                result = self.invoke_action(raw)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertLessEqual(len(result.stderr), 4096)
+
+    def test_semantic_action_error_is_correlated_after_acceptance(self) -> None:
+        request = self.make_request()
+        request["action"] = "analyze"
+        completed = self.invoke_action(request)
+        self.assertEqual(completed.returncode, 2)
+        events = decode_events(completed.stdout)
+        self.assertEqual([event["event"] for event in events], ["accepted", "error"])
+        self.assertEqual(events[-1]["code"], "unsupported_action")
+
+    def test_action_rejects_traversal_and_argument_bounds_after_correlation(self) -> None:
+        self.write_program("main.dart", "OUT:should-not-run\n")
+        cases = [
+            {"entry": "../outside.dart"},
+            {"argv": ["argument"] * 65},
+            {"argv": ["x" * 4097]},
+            {"argv": ["x" * 4096, "y" * 4096, "z" * 4096, "w" * 4096, "q"]},
+        ]
+        for changes in cases:
+            with self.subTest(changes=changes):
+                request = self.make_request()
+                request.update(changes)
+                completed = self.invoke_action(request)
+                self.assertEqual(completed.returncode, 2)
+                events = decode_events(completed.stdout)
+                self.assertEqual(events[-1]["event"], "error")
+                self.assertIn(events[-1]["code"], {"bad_request", "payload_too_large"})
+                self.assertFalse(any(event["event"] in {"stdout", "stderr"} for event in events))
+
+    def test_action_compile_hashes_typed_kernel_and_allows_source_free_run(self) -> None:
+        source = self.write_program("main.dart", "OUT:kernel-ran\n")
+        compiled = self.invoke_action(self.make_request(action="compile"))
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        events = decode_events(compiled.stdout)
+        self.assertEqual([event["event"] for event in events], ["accepted", "stdout", "artifact", "done"])
+        descriptor = events[2]["artifact"]
+        kernel = self.output / "program.dill"
+        kernel_bytes = kernel.read_bytes()
+        self.assertEqual(kernel_bytes[:4], KERNEL_MAGIC)
+        self.assertEqual(descriptor["id"], "kernel")
+        self.assertEqual(descriptor["path"], "program.dill")
+        self.assertEqual(descriptor["type"], "dart-kernel")
+        self.assertEqual(descriptor["size"], len(kernel_bytes))
+        self.assertEqual(descriptor["sha256"], hashlib.sha256(kernel_bytes).hexdigest())
+        self.assertEqual(descriptor["abi"], "none")
+        self.assertEqual(descriptor["runMode"], "vm")
+
+        source.unlink()
+        entry = self.project / "program.dill"
+        shutil.copyfile(kernel, entry)
+        run_request = self.make_request(entry="program.dill")
+        run = self.invoke_action(run_request)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        run_events = decode_events(run.stdout)
+        self.assertTrue(any(event.get("text") == "kernel-ran" for event in run_events))
+
+    def test_action_compile_failure_has_no_artifact_and_preserves_existing_stale_bytes(self) -> None:
+        self.write_program("main.dart", "COMPILE_FAIL\n")
+        failed = self.invoke_action(self.make_request(action="compile"))
+        self.assertEqual(failed.returncode, 7)
+        failed_events = decode_events(failed.stdout)
+        self.assertEqual(failed_events[-1]["event"], "error")
+        self.assertEqual(failed_events[-1]["code"], "compile_failed")
+        self.assertFalse(any(event["event"] == "artifact" for event in failed_events))
+
+        stale = b"old-kernel-must-remain-untouched"
+        (self.output / "program.dill").write_bytes(stale)
+        refused = self.invoke_action(self.make_request(action="compile"))
+        self.assertEqual(refused.returncode, 2)
+        refused_events = decode_events(refused.stdout)
+        self.assertEqual(refused_events[-1]["code"], "bad_request")
+        self.assertFalse(any(event["event"] == "artifact" for event in refused_events))
+        self.assertEqual((self.output / "program.dill").read_bytes(), stale)
+
+    def test_action_replaces_invalid_utf8_and_marks_retained_output_truncation(self) -> None:
+        invalid = b"RAWOUTHEX:f09f98807880ff\n"
+        self.write_program("main.dart", invalid)
+        result = self.invoke_action(self.make_request())
+        self.assertEqual(result.returncode, 0)
+        events = decode_events(result.stdout)
+        stdout = "".join(str(event["text"]) for event in events if event["event"] == "stdout")
+        self.assertEqual(stdout, "😀x��")
+
+        self.write_program("main.dart", "FLOOD:140000\n")
+        flooded = self.invoke_action(self.make_request())
+        self.assertEqual(flooded.returncode, 0)
+        flood_events = decode_events(flooded.stdout)
+        retained = sum(len(str(event.get("text", "")).encode("utf-8"))
+                       for event in flood_events if event["event"] in {"stdout", "stderr"})
+        self.assertLessEqual(retained, 128 * 1024)
+        self.assertTrue(flood_events[-1]["outputTruncated"])
+
+        self.write_program("main.dart", "FLOOD:131071\nRAWOUTHEX:e282ac41\n")
+        split_scalar = self.invoke_action(self.make_request())
+        self.assertEqual(split_scalar.returncode, 0)
+        split_events = decode_events(split_scalar.stdout)
+        prefix = "".join(str(event.get("text", "")) for event in split_events
+                         if event["event"] == "stdout")
+        self.assertEqual(len(prefix.encode("utf-8")), 131071)
+        self.assertTrue(prefix.endswith("x"))
+        self.assertNotIn("A", prefix)
+        self.assertTrue(split_events[-1]["outputTruncated"])
+
+    def test_action_timeout_is_a_correlated_nonzero_terminal(self) -> None:
+        self.write_program("main.dart", "SLEEP:2\n")
+        request = self.make_request(timeout_ms=1000)
+        started = time.monotonic()
+        completed = self.invoke_action(request)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(completed.returncode, 124)
+        events = decode_events(completed.stdout)
+        self.assertEqual(events[-1]["event"], "error")
+        self.assertEqual(events[-1]["code"], "timeout")
+        self.assertEqual(events[-1]["exitCode"], 124)
+
+    def test_action_timeout_while_reading_open_stdin_is_nonzero(self) -> None:
+        self.write_program("main.dart", "ECHO_STDIN\n")
+        request_path = self.write_request(self.make_request(timeout_ms=1000))
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [str(ACTION), "--qfli-request", str(request_path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            return_code = process.wait(timeout=5)
+            stdout, stderr = process.communicate(timeout=2)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(return_code, 124)
+        events = decode_events(stdout)
+        self.assertEqual(events[-1]["event"], "error")
+        self.assertEqual(events[-1]["code"], "timeout")
+        self.assertEqual(events[-1]["exitCode"], 124)
+        self.assertEqual(stderr, b"")
+
+    def test_cli_run_preserves_args_stdout_stderr_and_exit_status(self) -> None:
+        self.write_program("main.dart", "ARGV\nOUT:|ok\nERR:warning\nEXIT:7\n")
+        result = self.invoke_command("run", "main.dart", "alpha", "two words", sdk=self.sdk)
+        self.assertEqual(result.returncode, 7)
+        self.assertIn(b'["alpha", "two words"]', result.stdout)
+        self.assertTrue(result.stdout.endswith(b"|ok"))
+        self.assertEqual(result.stderr, b"warning")
+
+    def test_cli_compile_kernel_uses_exact_grammar_and_writes_kernel(self) -> None:
+        self.write_program("main.dart", "OUT:compile\n")
+        result = self.invoke_command("compile", "kernel", "main.dart", "-o", "out.dill", sdk=self.sdk)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"synthetic compiler output", result.stdout)
+        output = self.project / "out.dill"
+        self.assertTrue(output.is_file())
+        self.assertTrue(output.read_bytes().startswith(KERNEL_MAGIC))
+
+    def test_cli_rejects_unsupported_forms_missing_sdk_and_existing_output(self) -> None:
+        self.write_program("main.dart", "OUT:no\n")
+        unsupported = self.invoke_command("compile", "exe", "main.dart", sdk=self.sdk)
+        self.assertEqual(unsupported.returncode, 2)
+        missing_sdk = self.invoke_command("run", "main.dart")
+        self.assertEqual(missing_sdk.returncode, 2)
+        (self.project / "out.dill").write_bytes(b"stale")
+        existing = self.invoke_command("compile", "kernel", "main.dart", "-o", "out.dill", sdk=self.sdk)
+        self.assertEqual(existing.returncode, 2)
+        self.assertEqual((self.project / "out.dill").read_bytes(), b"stale")
+
+    def test_cli_enforces_matching_sdk_variables_and_cwd_entry_confinement(self) -> None:
+        self.write_program("main.dart", "OUT:never\n")
+        environment = os.environ.copy()
+        environment["DART_SDK"] = str(self.sdk)
+        environment["QFLI_DART_SDK"] = str(self.assets)
+        mismatch = subprocess.run([str(COMMAND), "run", "main.dart"], cwd=self.project,
+                                  env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=False, timeout=10)
+        self.assertEqual(mismatch.returncode, 2)
+        outside = self.invoke_command("run", str(self.root / "outside.dart"), sdk=self.sdk)
+        self.assertEqual(outside.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
