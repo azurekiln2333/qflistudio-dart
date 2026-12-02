@@ -48,10 +48,62 @@ GitHub Actions 在临时目录解析依赖。
 | 中文文案 | [受控中文规则](../.trellis/spec/guides/controlled-chinese.md) |
 
 云端工作流、产物和下载记录见 [GitHub 构建说明](../GITHUB_BUILD.zh-CN.md)。
-中文 README 的云端检查入口如下。
+旧 README 记录的命令如下。
+所有构建、测试、分析和中文检查只在 GitHub 托管运行器执行。
 
 ```powershell
 python scripts/ste-lint-zh.py docs/README.zh-CN.md docs/README.zh-TW.md
+```
+
+生成课程资产。
+
+```powershell
+dart run tool/build_dart_content.dart
+```
+
+用官方 SDK 验证全部课程。
+
+```powershell
+dart run tool/verify_dart_content.dart
+```
+
+检查引擎兼容说明。
+
+```powershell
+dart run tool/audit_compat.dart
+```
+
+用便携解释器验证全部课程。
+
+```powershell
+dart run tool/verify_portable_content.dart --report portable-report.json
+```
+
+运行静态分析和测试。
+
+```powershell
+flutter analyze --no-pub
+flutter test --no-pub
+```
+
+运行原生离线通道测试。
+测试覆盖离线拒绝和本地能力。
+
+```powershell
+node --max-old-space-size=128 --test test/native_entry_ability_test.cjs
+```
+
+Android 构建前先铺设原生 SDK。
+
+```powershell
+./native/dart-sdk/android/stage.ps1 -Abi arm64-v8a -Sdk '<SDK_ARM64_DIR>'
+./native/dart-sdk/android/stage.ps1 -Abi x86_64 -Sdk '<SDK_X64_DIR>'
+```
+
+构建 ARM64 APK。
+
+```powershell
+flutter build apk --release --target-platform android-arm64 --no-pub
 ```
 
 ## 运行后端与权限
@@ -137,10 +189,9 @@ OHOS 的 `dart compile kernel` 返回不可用原因。
 
 以下内容保留旧 README 的路径和参数。
 正式签名现在由 `qflistudio-release` 处理。
-以下构建命令只允许在 GitHub 托管运行器执行。
+以下 OHOS 构建命令只允许在 GitHub 托管运行器执行。
 
 ```powershell
-flutter build apk --release --target-platform android-arm64 --no-pub
 flutter build hap --release --target-platform ohos-arm64 --no-pub
 flutter build app --release --target-platform ohos-arm64 --no-pub
 ```
