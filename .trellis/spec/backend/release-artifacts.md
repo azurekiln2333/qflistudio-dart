@@ -31,7 +31,7 @@ to review exact-revision evidence without downloading packages locally.
 | `ohos.app` | `["*.app"]` |
 
 The Android matrix uploads `app-android-arm64-v8a` and `app-android-x86_64`.
-Each contains its release-mode `qfli-dart-<abi>-test-signed.apk`.
+Each contains its release-mode `qfli-dart-android-<abi>-test-signed.apk`.
 The OHOS artifact contains both extensions, built for ARM64 with no codesign.
 `flutter build app` reaches Hvigor `assembleApp`; a renamed HAP is not an APP.
 Keep `ohos/build-profile.json5` signing configurations empty.
@@ -65,7 +65,7 @@ See [Native Dart Runtime](dart-native-runtime.md) for package checks.
 ## 6. Required Checks
 
 Run checks only on GitHub-hosted runners. Existing application jobs inspect
-APK libraries and package metadata, and OHOS inspection checks the HAP/APP
+APK library names and ABIs, and OHOS inspection checks the HAP/APP
 bundle identity and ABI. Upload steps use `if-no-files-found: error`.
 Review the exact-SHA run conclusions and artifact inventory through `gh`.
 Require every PR job to succeed before merging, then verify all six workflows
