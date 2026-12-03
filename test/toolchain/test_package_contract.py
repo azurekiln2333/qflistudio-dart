@@ -566,6 +566,86 @@ class CompletePackageInventoryTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(package.PackageError):
                 package.validate_installed_manifest(manifest, fixture["prepared"], fixture["preparedDir"])
 
+    def test_dart_launcher_accepts_mixed_per_abi_data_and_native_link_layout(self) -> None:
+        fixture = make_package_fixture(
+            self.root / "mixed-dart-layout",
+            package,
+            CAPABILITIES,
+            dart_layout={"arm64-v8a": "data", "x86_64": "link"},
+        )
+        package.validate_installed_manifest(
+            fixture["manifest"], fixture["prepared"], fixture["preparedDir"])
+        files = fixture["manifest"]["assets"]["files"]
+        links = fixture["manifest"]["assets"]["links"]
+        self.assertIn(("arm64-v8a", "dart-sdk/bin/dart"),
+                      {(item["abi"], item["path"]) for item in files})
+        self.assertNotIn(("arm64-v8a", "dart-sdk/bin/dart"),
+                         {(item["abi"], item["path"]) for item in links})
+        self.assertNotIn(("x86_64", "dart-sdk/bin/dart"),
+                         {(item["abi"], item["path"]) for item in files})
+        self.assertIn({"abi": "x86_64", "path": "dart-sdk/bin/dart",
+                       "nativeFile": "libqfli_dart_bin_dart.so"}, links)
+
+    def test_dart_launcher_missing_for_either_abi_is_rejected_with_selected_abi(self) -> None:
+        for missing_abi in ("arm64-v8a", "x86_64"):
+            other_abi = "x86_64" if missing_abi == "arm64-v8a" else "arm64-v8a"
+            fixture = make_package_fixture(
+                self.root / f"missing-dart-{missing_abi}", package, CAPABILITIES,
+                dart_layout={missing_abi: "missing", other_abi: "data"},
+            )
+            with self.subTest(abi=missing_abi), self.assertRaisesRegex(
+                    package.PackageError,
+                    rf"Selected {missing_abi} SDK layout is missing required source: dart-sdk/bin/dart"):
+                package.validate_installed_manifest(
+                    fixture["manifest"], fixture["prepared"], fixture["preparedDir"])
+
+    def test_dart_launcher_dangling_and_wrong_target_links_are_rejected(self) -> None:
+        for mutation in ("dangling", "wrong-target"):
+            fixture = make_package_fixture(
+                self.root / f"invalid-dart-link-{mutation}", package, CAPABILITIES,
+                dart_layout={"arm64-v8a": "link", "x86_64": "data"},
+            )
+            link = next(item for item in fixture["manifest"]["assets"]["links"]
+                        if item["abi"] == "arm64-v8a" and item["path"] == "dart-sdk/bin/dart")
+            if mutation == "dangling":
+                link["nativeFile"] = "libqfli_dart_bin_dart_missing.so"
+                expected = "Host-created link does not reference an inventoried same-ABI native file"
+            else:
+                link["nativeFile"] = "libqfli_dartvm.so"
+                expected = "Dart SDK native link identity is not canonical"
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(
+                    package.PackageError, expected):
+                package.validate_installed_manifest(
+                    fixture["manifest"], fixture["prepared"], fixture["preparedDir"])
+
+    def test_dart_launcher_file_link_destination_collision_is_rejected(self) -> None:
+        fixture = make_package_fixture(
+            self.root / "dart-file-link-collision", package, CAPABILITIES)
+        library = package.sdk_library_name("bin/dart")
+        native_bytes = synthetic_elf("arm64-v8a", kind="pie")
+        native_path = fixture["preparedDir"] / "jniLibs" / "arm64-v8a" / library
+        native_path.write_bytes(native_bytes)
+        fixture["manifest"]["nativeFiles"].append({
+            "file": library,
+            "abi": "arm64-v8a",
+            "kind": "pie",
+            "size": len(native_bytes),
+            "sha256": sha256(native_bytes),
+        })
+        fixture["manifest"]["nativeFiles"].sort(
+            key=lambda item: (str(item["abi"]), str(item["file"])))
+        fixture["prepared"]["nativeFiles"] = fixture["manifest"]["nativeFiles"]
+        fixture["manifest"]["assets"]["links"].append({
+            "path": "dart-sdk/bin/dart",
+            "nativeFile": library,
+            "abi": "arm64-v8a",
+        })
+        fixture["manifest"]["assets"]["links"].sort(
+            key=lambda item: (str(item["abi"]), str(item["path"])))
+        with self.assertRaisesRegex(package.PackageError, "contains duplicate destinations"):
+            package.validate_installed_manifest(
+                fixture["manifest"], fixture["prepared"], fixture["preparedDir"])
+
     def test_apk_rejects_post_inventory_native_byte_change(self) -> None:
         apk = self.root / "changed.apk"
         original = self.fixture["prepared"]["nativeFiles"][0]

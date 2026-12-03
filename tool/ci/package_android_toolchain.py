@@ -55,6 +55,7 @@ SDK_PLATFORM_TARGET = "lib/_internal/vm_platform.dill"
 # Sources the pinned SDK ships as executable images. Each one must already be a
 # real Android PIE; every other SDK ELF keeps whatever kind its own bytes prove.
 SDK_EXECUTABLE_SOURCES = ("bin/dartvm", "bin/dartaotruntime")
+SDK_DART_LAUNCHER_SOURCE = "bin/dart"
 ANDROID_SYSTEM_LIBRARIES = frozenset({
     "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
     "libz.so", "libjnigraphics.so", "libmediandk.so", "libnativewindow.so",
@@ -1422,7 +1423,6 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
             fail("Asset file bytes differ from its declared archive entry")
         referenced[archive_id].add(entry)
     required_data = {
-        "dart-sdk/bin/dart",
         "dart-sdk/lib/core/core.dart",
         "dart-sdk/lib/_internal/vm_platform.dill",
         "dart-sdk/lib/_internal/vm_platform_strong.dill",
@@ -1484,6 +1484,10 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
         selected_paths = {record["path"] for record in selected}
         if not required_data.issubset(selected_paths):
             fail(f"Selected {abi} SDK data inventory is incomplete: {sorted(required_data-selected_paths)}")
+        launcher_path = f"dart-sdk/{SDK_DART_LAUNCHER_SOURCE}"
+        if (launcher_path not in selected_paths
+                and SDK_DART_LAUNCHER_SOURCE not in expected_sdk_link_sources[abi]):
+            fail(f"Selected {abi} SDK layout is missing required source: {launcher_path}")
         if len(selected) > limits["assetFiles"] or sum(record["size"] for record in selected) > limits["assetBytes"]:
             fail(f"Decoded selected {abi}+common SDK exceeds declared limits")
     return value

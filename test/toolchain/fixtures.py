@@ -10,7 +10,7 @@ import struct
 import tarfile
 import zipfile
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Literal, Mapping
 
 
 PT_LOAD = 1
@@ -178,24 +178,43 @@ def write_zip(path: Path, entries: list[tuple[str, bytes]], *, symlink_name: str
             archive.writestr(info, data)
 
 
-def make_package_fixture(root: Path, package: object, capabilities: dict[str, object]) -> dict[str, object]:
-    """Build a complete synthetic two-ABI manifest and inventory."""
+def make_package_fixture(root: Path, package: object, capabilities: dict[str, object], *,
+                         dart_layout: Mapping[str, Literal["data", "link", "missing"]] | None = None
+                         ) -> dict[str, object]:
+    """Build a complete synthetic two-ABI manifest and inventory.
+
+    ``dart_layout`` independently selects how each ABI supplies ``bin/dart``:
+    ``data`` uses shell text in the SDK archive, ``link`` uses a synthetic PIE,
+    and ``missing`` omits the launcher. It does not model a real SDK.
+    """
     prepared_dir = root / "prepared"
     assets_dir = prepared_dir / "assets" / "qfli-toolchain"
     native_records: list[dict[str, object]] = []
     archives: list[dict[str, object]] = []
     asset_files: list[dict[str, object]] = []
     links: list[dict[str, object]] = []
-    native_specs = (
+    layouts: dict[str, Literal["data", "link", "missing"]] = {
+        abi: "data" for abi in ("arm64-v8a", "x86_64")
+    }
+    if dart_layout is not None:
+        if not set(dart_layout).issubset(layouts):
+            raise ValueError(f"invalid synthetic dart ABI: {dart_layout!r}")
+        layouts.update(dart_layout)
+    if any(layout not in {"data", "link", "missing"} for layout in layouts.values()):
+        raise ValueError(f"invalid synthetic dart layout: {layouts!r}")
+    native_specs = [
         ("libqfli_dart_command.so", "pie"),
         ("libqfli_dartvm.so", "pie"),
         ("libqfli_toolchain.so", "pie"),
         ("libqfli_dart_bin_dartaotruntime.so", "pie"),
-    )
+    ]
     for abi in ("arm64-v8a", "x86_64"):
         native_root = prepared_dir / "jniLibs" / abi
         native_root.mkdir(parents=True)
-        for name, kind in native_specs:
+        specs = list(native_specs)
+        if layouts[abi] == "link":
+            specs.append(("libqfli_dart_bin_dart.so", "pie"))
+        for name, kind in specs:
             data = synthetic_elf(abi, kind=kind)
             (native_root / name).write_bytes(data)
             native_records.append({
@@ -206,15 +225,20 @@ def make_package_fixture(root: Path, package: object, capabilities: dict[str, ob
                 "sha256": sha256(data),
             })
 
-    sdk_entries = [
-        ("bin/dart", b"dart launcher\\n"),
+    common_sdk_entries = [
         ("lib/core/core.dart", b"library core;\\n"),
         ("lib/_internal/vm_platform.dill", b"platform bytes\\n"),
         ("lib/_internal/vm_platform_strong.dill", b"platform bytes\\n"),
         ("LICENSE", b"license\\n"),
         ("version", b"3.13.5\\n"),
     ]
+    sdk_entries_by_abi: dict[str, list[tuple[str, bytes]]] = {}
     for abi in ("arm64-v8a", "x86_64"):
+        sdk_entries = list(common_sdk_entries)
+        if layouts[abi] == "data":
+            # Existing positive data representation: shell text, not an ELF.
+            sdk_entries.insert(0, ("bin/dart", b"dart launcher\\n"))
+        sdk_entries_by_abi[abi] = sdk_entries
         archive_id = f"dart-sdk-{abi}"
         target = assets_dir / "data" / f"{archive_id}.zip"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -244,14 +268,18 @@ def make_package_fixture(root: Path, package: object, capabilities: dict[str, ob
             {"path": "dart-sdk/bin/dartvm", "nativeFile": "libqfli_dartvm.so", "abi": abi},
             {"path": "dart-sdk/bin/dartaotruntime", "nativeFile": "libqfli_dart_bin_dartaotruntime.so", "abi": abi},
         ])
+        if layouts[abi] == "link":
+            links.append({"path": "dart-sdk/bin/dart",
+                          "nativeFile": "libqfli_dart_bin_dart.so", "abi": abi})
 
     native_records.sort(key=lambda item: (str(item["abi"]), str(item["file"])))
     asset_files.sort(key=lambda item: (str(item["abi"]), str(item["path"])))
     links.sort(key=lambda item: (str(item["abi"]), str(item["path"])))
     assets_version = "dart-sdk-3.13.5-r1"
     limits = {
-        "assetBytes": sum(len(data) for _, data in sdk_entries),
-        "assetFiles": len(sdk_entries),
+        "assetBytes": max(sum(len(data) for _, data in entries)
+                            for entries in sdk_entries_by_abi.values()),
+        "assetFiles": max(len(entries) for entries in sdk_entries_by_abi.values()),
         "stdinBytes": 1_048_576,
         "argvCount": 64,
         "argvBytes": 16_384,
