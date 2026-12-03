@@ -190,7 +190,7 @@ def make_package_fixture(root: Path, package: object, capabilities: dict[str, ob
         ("libqfli_dart_command.so", "pie"),
         ("libqfli_dartvm.so", "pie"),
         ("libqfli_toolchain.so", "pie"),
-        ("libqfli_dart_bin_dartaotruntime.so", "shared"),
+        ("libqfli_dart_bin_dartaotruntime.so", "pie"),
     )
     for abi in ("arm64-v8a", "x86_64"):
         native_root = prepared_dir / "jniLibs" / abi

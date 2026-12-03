@@ -52,6 +52,9 @@ MAX_DYNAMIC_STRING_TABLE = 4 * 1024 * 1024
 SDK_PACKAGE_PREFIX = "data/data/com.termux/files/usr/lib/dart-sdk/"
 SDK_PLATFORM_ALIAS = "lib/_internal/vm_platform_strong.dill"
 SDK_PLATFORM_TARGET = "lib/_internal/vm_platform.dill"
+# Sources the pinned SDK ships as executable images. Each one must already be a
+# real Android PIE; every other SDK ELF keeps whatever kind its own bytes prove.
+SDK_EXECUTABLE_SOURCES = ("bin/dartvm", "bin/dartaotruntime")
 ANDROID_SYSTEM_LIBRARIES = frozenset({
     "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
     "libz.so", "libjnigraphics.so", "libmediandk.so", "libnativewindow.so",
@@ -679,6 +682,13 @@ def inspect_elf(path: Path, abi: str) -> dict[str, Any]:
     return ElfReader(path, abi).info
 
 
+def sdk_library_name(source_path: str) -> str:
+    """Copy stage.ps1's single naming formula for a staged SDK ELF source."""
+    if source_path == "bin/dartvm":
+        return "libqfli_dartvm.so"
+    return "libqfli_dart_" + re.sub(r"[^A-Za-z0-9_]", "_", source_path) + ".so"
+
+
 def validate_native_set(records: list[dict[str, Any]], roots: dict[str, Path]) -> None:
     if not isinstance(records, list):
         fail("NativeFile inventory must be an array")
@@ -713,10 +723,6 @@ def validate_native_set(records: list[dict[str, Any]], roots: dict[str, Path]) -
                 fail(f"ELF kind differs from inventory for {abi}/{record['file']}: {info['kind']} vs {record['kind']}")
             if record["kind"] == "pie" and info["interpreter"] != "/system/bin/linker64":
                 fail(f"PIE has the wrong Android interpreter: {abi}/{record['file']}")
-            if (record["file"].startswith("libqfli_dart_")
-                    and record["file"] not in ("libqfli_dartvm.so", "libqfli_dart_command.so")
-                    and info["kind"] != "shared"):
-                fail(f"Staged Dart SDK ELF is not an identified shared library: {abi}/{record['file']}")
             if record["file"] in ("libqfli_toolchain.so", "libqfli_dart_command.so"):
                 if record["kind"] != "pie":
                     fail(f"Required adapter is not an executable PIE: {abi}/{record['file']}")
@@ -729,10 +735,17 @@ def validate_native_set(records: list[dict[str, Any]], roots: dict[str, Path]) -
                         fail(f"DT_NEEDED does not resolve to a shared object: {abi}/{record['file']} -> {needed}")
                 elif needed not in ANDROID_SYSTEM_LIBRARIES:
                     fail(f"Unresolved/non-platform DT_NEEDED: {abi}/{record['file']} -> {needed}")
-        for required in ("libqfli_toolchain.so", "libqfli_dart_command.so", "libqfli_dartvm.so"):
+        for required in ("libqfli_toolchain.so", "libqfli_dart_command.so"):
             target = inventory.get(required)
             if target is None or target["kind"] != "pie":
                 fail(f"Required Android executable is not PIE in {abi}: {required}")
+        # Classification follows the SDK source, never the staged basename:
+        # stage.ps1 renames every SDK ELF, including executable images.
+        for source_path in SDK_EXECUTABLE_SOURCES:
+            name = sdk_library_name(source_path)
+            target = inventory.get(name)
+            if target is None or target["kind"] != "pie":
+                fail(f"Known Android SDK executable source is not PIE in {abi}: {source_path} -> {name}")
 
 
 def locked_sdk_inputs(lock_path: Path, packages: dict[str, Path]) -> tuple[dict[str, Any], dict[str, str]]:
@@ -923,13 +936,10 @@ def load_sdk_stage(sdk_stage: Path, native_stage: Path, abi: str) -> tuple[dict[
     require_object(stage, {"version", "id", "sdkVersion", "libraries"}, f"SDK stage {abi}")
     if require_int(stage["version"], f"SDK stage {abi}.version", 1, 1) != 1 or stage["sdkVersion"] != SDK_VERSION:
         fail(f"SDK stage version differs from locked Dart {SDK_VERSION}: {abi}")
-    if stage["libraries"] != sorted(stage["libraries"], key=lambda item: item.get("path", "")):
-        fail(f"SDK stage native inventory is not sorted by source path: {abi}")
-    stage_digest_lines = [f"{path}:{record['sha256'].upper()}"
-                          for path, record in sorted(package_records.items())]
-    expected_stage_id = hashlib.sha256("\n".join(stage_digest_lines).encode("utf-8")).hexdigest()
-    if stage["id"] != f"android-{abi}-{expected_stage_id}":
-        fail(f"SDK stage ID does not describe the locked package contents: {abi}")
+    # stage.ps1 serializes with Sort-Object, whose order depends on the host
+    # culture. The stage ID is therefore an opaque producer identifier here:
+    # its format is checked, and exact package/stage byte identity is proven by
+    # verify_sdk_stage_sources instead of by re-deriving the digest locally.
     require_string(stage["id"], f"SDK stage {abi}.id", rf"android-{re.escape(abi)}-[0-9a-f]{{64}}")
     if not isinstance(stage["libraries"], list):
         fail(f"SDK stage library inventory is malformed: {abi}")
@@ -943,6 +953,8 @@ def load_sdk_stage(sdk_stage: Path, native_stage: Path, abi: str) -> tuple[dict[
                               r"lib[A-Za-z0-9][A-Za-z0-9+._-]{0,119}\.so")
         if source in sdk_sources or name in sdk_libraries:
             fail(f"SDK stage has duplicate source/library names: {abi}")
+        if name != sdk_library_name(source):
+            fail(f"SDK stage library name does not follow stage.ps1: {abi}/{source} -> {name}")
         sdk_sources.add(source)
         sdk_libraries[name] = source
         if not (native_root / name).is_file() or (native_root / name).is_symlink():
@@ -959,10 +971,9 @@ def load_sdk_stage(sdk_stage: Path, native_stage: Path, abi: str) -> tuple[dict[
     expected_names = set(sdk_libraries) | {"libqfli_toolchain.so", "libqfli_dart_command.so"}
     if actual_names != expected_names:
         fail(f"SDK/native staging inventory differs for {abi}: missing={sorted(expected_names-actual_names)}, extra={sorted(actual_names-expected_names)}")
-    for required_source in ("bin/dartvm",):
-        target_name = next((name for name, source in sdk_libraries.items() if source == required_source), None)
-        if target_name is None:
-            fail(f"Pinned SDK stage omits required {required_source}: {abi}")
+    for required_source in SDK_EXECUTABLE_SOURCES:
+        if required_source not in sdk_sources:
+            fail(f"Pinned SDK stage omits required executable source {required_source}: {abi}")
     return stage, data_zip, data_entries, {name: native_root / name for name in sdk_libraries}
 
 
@@ -1104,8 +1115,8 @@ def prepare(args: argparse.Namespace) -> None:
         for name, source_path in sdk_files.items():
             source = next(item["path"] for item in stage["libraries"] if item["library"] == name)
             info = inspect_elf(source_path, abi)
-            if source == "bin/dartvm" and info["kind"] != "pie":
-                fail(f"Pinned Dart VM must be a valid PIE executable: {abi}/{name}")
+            if source in SDK_EXECUTABLE_SOURCES and info["kind"] != "pie":
+                fail(f"Pinned Dart SDK executable must be a valid PIE: {abi}/{source} -> {name}")
             sdk_elf_paths[abi][source] = name
         final_native_root = generated_native / abi
         final_native_root.mkdir(parents=True)
@@ -1133,8 +1144,8 @@ def prepare(args: argparse.Namespace) -> None:
             else:
                 source_path = next(item for item, library in sdk_elf_paths[abi].items() if library == source_name)
                 kind = inspect_elf(path, abi)["kind"]
-                if source_path == "bin/dartvm" and kind != "pie":
-                    fail(f"Dart VM is not a PIE: {abi}/{source_name}")
+                if source_path in SDK_EXECUTABLE_SOURCES and kind != "pie":
+                    fail(f"Dart SDK executable source is not a PIE: {abi}/{source_path}")
             native_records.append({"file": source_name, "abi": abi, "kind": kind,
                                    **file_record(path)})
 
@@ -1434,13 +1445,12 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
         if not path.startswith("dart-sdk/"):
             fail("Dart SDK native links must be rooted under dart-sdk")
         source_path = path.removeprefix("dart-sdk/")
-        expected_name = ("libqfli_dartvm.so" if source_path == "bin/dartvm" else
-                         "libqfli_dart_" + re.sub(r"[^A-Za-z0-9_]", "_", source_path) + ".so")
+        expected_name = sdk_library_name(source_path)
         if native_file != expected_name or source_path in expected_sdk_link_sources[abi]:
             fail(f"Dart SDK native link identity is not canonical: {abi}/{path}")
         expected_sdk_link_sources[abi].add(source_path)
     for abi in ABIS:
-        if not {"bin/dartvm", "bin/dartaotruntime"}.issubset(expected_sdk_link_sources[abi]):
+        if not set(SDK_EXECUTABLE_SOURCES).issubset(expected_sdk_link_sources[abi]):
             fail(f"Dart SDK executable links are incomplete: {abi}")
         sdk_native_names = {
             item["file"] for item in native
@@ -1449,8 +1459,7 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
             }
         }
         linked_native_names = {
-            "libqfli_dartvm.so" if source == "bin/dartvm" else
-            "libqfli_dart_" + re.sub(r"[^A-Za-z0-9_]", "_", source) + ".so"
+            sdk_library_name(source)
             for source in expected_sdk_link_sources[abi]
         }
         if linked_native_names != sdk_native_names:
