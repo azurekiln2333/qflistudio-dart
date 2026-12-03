@@ -351,7 +351,14 @@ jobs:
       - name: Build the pure Android universal module
         shell: bash
         run: |
-          gradle --no-daemon -p android/toolchain \
+          set -euo pipefail
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          free -m
+          du -sh "$RUNNER_TEMP/toolchain-prepared" \
+            "$RUNNER_TEMP/toolchain-build-arm64-v8a" \
+            "$RUNNER_TEMP/toolchain-build-x86_64" \
+            "$GITHUB_WORKSPACE/native/build/android"
+          gradle --no-daemon --stacktrace --info -p android/toolchain \
             -PqfliToolchainGenerated="$RUNNER_TEMP/toolchain-prepared" \
             -PqfliToolchainVersion="$TOOLCHAIN_VERSION" \
             -PqfliToolchainVersionCode="$TOOLCHAIN_VERSION_CODE" exportReleaseToolchainApk

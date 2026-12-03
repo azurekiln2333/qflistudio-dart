@@ -130,3 +130,65 @@ Keep Core `8e031313ffc8d531c5a6b4d131f721f35da04c86` and OHOS cross-app
 availability unchanged. Candidate/finalize stay closed. Required Next execution,
 signer equality, 16 KiB runtime and supervisor cleanup remain separate from the
 shell-UID SDK diagnostic.
+
+## Exact sources 18534422 and 5d0b8ac: Gradle packaging diagnostics
+
+PR #2 source `18534422ef853f2bc4ee2ec8bcef8383d1988456`, app run
+`47107239220`, attempt 1: host job `144256174711` succeeded. Extension job
+`144256404983` completed the full two-ABI preparation at 12:38:35 UTC on
+December 3, 2026, then failed `:packageRelease` at 12:39:54 UTC. Its log
+reported only `PackageAndroidArtifact$IncrementalSplitterRunnable`, with no
+inner exception or packaging-path cause. ARM64 product job `144256175349`
+failed dependency resolution with Maven HTTP 429; that infrastructure failure
+is separate from the extension packaging failure.
+
+PR #2 source `5d0b8ac0449c77f0950e333d4a404aaf4d12f3bd`, app run
+`47117778715`, pull_request attempt 1:
+
+| Job | Job ID | Conclusion |
+| --- | --- | --- |
+| Dart toolchain host boundaries | 144293333298 | success |
+| Linux x64 product | 144293333650 | success |
+| Android arm64-v8a product | 144293333781 | success |
+| Android x86_64 product | 144293333804 | success |
+| Windows x64 product | 144293333992 | success |
+| Universal extension inspection/runtime | 144293788852 | failure |
+
+The extension job checked out synthetic merge
+`92d349d` for exact PR source `5d0b8ac0449c77f0950e333d4a404aaf4d12f3bd`
+(log line 135). Full two-ABI preparation succeeded at 13:42:08 UTC
+(log line 964). Gradle failed `:packageRelease` at 13:43:28 UTC
+(log lines 1055-1071), again with only the worker wrapper. Native merge,
+stripping and asset compression had completed. Final APK verification and the
+real Android SDK emulator diagnostic were not reached; neither has a pass.
+The successful host/product jobs do not establish extension acceptance.
+
+Next independently approved correcting the optional DF_1_PIE marker requirement
+while retaining structural checks. Both preparation successes follow that
+source correction: ET_DYN, nonzero file-backed executable entry, exact Android
+interpreter, ABI, alignment, dependency and relocation/search-path checks
+remain enforced. No SDK byte substitution or new capability follows.
+
+The next hosted standalone Gradle invocation adds `--stacktrace --info` to
+expose the first inner cause and actual daemon JVM arguments. Immediately
+before it, bounded resource output records `df -h` for `RUNNER_TEMP` and
+`GITHUB_WORKSPACE`, `free -m`, and `du -sh` for the prepared directory, both
+native adapter build roots and the native SDK stage. These are fixed summary
+paths, not recursive file listings or artifact uploads. `set -euo pipefail`
+remains explicit, and Gradle stays the final command with no pipe, fallback or
+`continue-on-error`; its failure exit is not converted into success.
+
+Source inspection found no confirmed packaging collision. The standalone
+`android/toolchain` settings root has no `gradle.properties`; the existing
+8 GiB JVM setting is outside it at `android/gradle.properties:1`. Full SDK
+native payload compression, effective JVM memory and retained staging disk
+usage are diagnostic risks, not established causes. The worker class name is
+not proof of an ABI-split fault: ABI splits are disabled. Keep heap,
+compression, SDK inputs, ABI policy and verification rules unchanged until the
+hosted nested exception/resource evidence identifies a cause.
+
+The diagnostic workflow edit has not been executed or validated locally.
+Root owns commit, push and exact-head hosted validation. Core source mapping
+commit `5d0b8ac` remains research only; Core stays pinned to
+`8e031313ffc8d531c5a6b4d131f721f35da04c86`, and OHOS cross-app availability,
+candidate publication and final promotion remain unchanged.
