@@ -182,6 +182,10 @@ def make_package_fixture(root: Path, package: object, capabilities: dict[str, ob
     """Build a complete synthetic two-ABI manifest and inventory."""
     prepared_dir = root / "prepared"
     assets_dir = prepared_dir / "assets" / "qfli-toolchain"
+    native_records: list[dict[str, object]] = []
+    archives: list[dict[str, object]] = []
+    asset_files: list[dict[str, object]] = []
+    links: list[dict[str, object]] = []
     native_specs = (
         ("libqfli_dart_command.so", "pie"),
         ("libqfli_dartvm.so", "pie"),

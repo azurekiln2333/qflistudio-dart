@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+from xml.sax.saxutils import quoteattr
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -279,7 +280,8 @@ class StrictMetadataTests(unittest.TestCase):
                      root_children: str = "", app_children: str = "") -> str:
         values = self.metadata if metadata is None else metadata
         meta = "".join(
-            f'<meta-data android:name="{package.METADATA_PREFIX}{key}" android:value="{value}" />'
+            f'<meta-data android:name={quoteattr(package.METADATA_PREFIX + key)} '
+            f'android:value={quoteattr(value)} />'
             for key, value in values.items()
         )
         return (
