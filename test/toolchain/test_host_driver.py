@@ -456,6 +456,33 @@ class HostDriverIntegrationTests(unittest.TestCase):
                 self.assertIn(events[-1]["code"], {"bad_request", "payload_too_large"})
                 self.assertFalse(any(event["event"] in {"stdout", "stderr"} for event in events))
 
+    def test_action_enforces_argv_aggregate_utf8_byte_limit(self) -> None:
+        self.write_program("main.dart", "ARGV\n")
+        for byte_count in (16384, 16385):
+            with self.subTest(argvBytes=byte_count):
+                arguments = ["é" * 2048] * 4 + ["x" * (byte_count - 16384)]
+                sizes = [len(argument.encode("utf-8")) for argument in arguments]
+                self.assertLessEqual(len(arguments), 64)
+                self.assertTrue(all(size <= 4096 for size in sizes))
+                self.assertEqual(sum(sizes), byte_count)
+                self.assertLess(sum(len(argument) for argument in arguments), 16384)
+                completed = self.invoke_action(self.make_request(argv=arguments))
+                events = decode_events(completed.stdout)
+                self.assertEqual(events[0]["lease"], LEASE)
+                self.assertEqual(completed.stderr, b"")
+                if byte_count == 16384:
+                    self.assertEqual(completed.returncode, 0)
+                    self.assertEqual(events[-1]["event"], "done")
+                    self.assertEqual(events[-1]["exitCode"], 0)
+                    echoed = "".join(str(event["text"]) for event in events
+                                     if event["event"] == "stdout")
+                    self.assertEqual(json.loads(echoed), arguments)
+                else:
+                    self.assertEqual(completed.returncode, 2)
+                    self.assertEqual([event["event"] for event in events], ["accepted", "error"])
+                    self.assertEqual(events[-1]["code"], "bad_request")
+                    self.assertEqual(events[-1]["exitCode"], 2)
+
     def test_action_compile_hashes_typed_kernel_and_allows_source_free_run(self) -> None:
         source = self.write_program("main.dart", "OUT:kernel-ran\n")
         compiled = self.invoke_action(self.make_request(action="compile"))
@@ -574,6 +601,27 @@ class HostDriverIntegrationTests(unittest.TestCase):
         self.assertIn(b'["alpha", "two words"]', result.stdout)
         self.assertTrue(result.stdout.endswith(b"|ok"))
         self.assertEqual(result.stderr, b"warning")
+
+    def test_cli_enforces_argv_aggregate_utf8_byte_limit(self) -> None:
+        self.write_program("main.dart", "ARGV\n")
+        for byte_count in (16384, 16385):
+            with self.subTest(argvBytes=byte_count):
+                arguments = ["é" * 2048] * 4 + ["x" * (byte_count - 16384)]
+                sizes = [len(argument.encode("utf-8")) for argument in arguments]
+                self.assertLessEqual(len(arguments), 64)
+                self.assertTrue(all(size <= 4096 for size in sizes))
+                self.assertEqual(sum(sizes), byte_count)
+                self.assertLess(sum(len(argument) for argument in arguments), 16384)
+                completed = self.invoke_command("run", "main.dart", *arguments, sdk=self.sdk)
+                if byte_count == 16384:
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stderr, b"")
+                    self.assertEqual(json.loads(completed.stdout.decode("utf-8")), arguments)
+                else:
+                    self.assertEqual(completed.returncode, 2)
+                    self.assertEqual(completed.stdout, b"")
+                    self.assertEqual(completed.stderr,
+                                     b"qfli dart: unsupported command or invalid paths\n")
 
     def test_cli_compile_kernel_uses_exact_grammar_and_writes_kernel(self) -> None:
         self.write_program("main.dart", "OUT:compile\n")
