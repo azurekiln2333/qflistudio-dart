@@ -303,7 +303,7 @@ def write_apk_fixture(path: Path, fixture: dict[str, object]) -> None:
         "assets/qfli-toolchain/data/dart-sdk-arm64-v8a.zip",
         "assets/qfli-toolchain/data/dart-sdk-x86_64.zip",
     ):
-        entries.append((asset, (prepared_dir / asset.removeprefix("assets/")).read_bytes()))
+        entries.append((asset, (prepared_dir / asset).read_bytes()))
     for record in fixture["prepared"]["nativeFiles"]:
         native_path = prepared_dir / "jniLibs" / record["abi"] / record["file"]
         entries.append((f"lib/{record['abi']}/{record['file']}", native_path.read_bytes()))
