@@ -29,7 +29,8 @@ CAPABILITIES = json.loads((ROOT / "toolchain" / "capabilities.json").read_text(e
 class StrictJsonAndCapabilityTests(unittest.TestCase):
     def test_canonical_json_recursively_sorts_keys_and_keeps_array_order(self) -> None:
         value = {"z": [{"b": 2, "a": "é"}], "a": [3, 1]}
-        self.assertEqual(package.canonical_json(value), b'{"a":[3,1],"z":[{"a":"é","b":2}]}')
+        expected = '{"a":[3,1],"z":[{"a":"é","b":2}]}'.encode("utf-8")
+        self.assertEqual(package.canonical_json(value), expected)
 
     def test_json_rejects_duplicate_keys_float_invalid_utf8_bom_and_nul(self) -> None:
         for raw in (
