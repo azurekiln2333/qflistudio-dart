@@ -65,6 +65,12 @@ for raw_line in program.splitlines():
         sys.stderr.buffer.write(line[4:].encode("utf-8"))
     elif line == "ECHO_STDIN":
         sys.stdout.buffer.write(sys.stdin.buffer.read())
+    elif line == "STDIN_DIGEST":
+        import hashlib
+        import json
+        data = sys.stdin.buffer.read()
+        summary = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        sys.stdout.buffer.write(json.dumps(summary, separators=(",", ":")).encode("ascii"))
     elif line.startswith("RAWOUTHEX:"):
         sys.stdout.buffer.write(bytes.fromhex(line[10:]))
     elif line.startswith("FLOOD:"):
@@ -235,6 +241,34 @@ class HostDriverIntegrationTests(unittest.TestCase):
                          "warning")
         self.assertEqual(events[-1]["event"], "done")
         self.assertEqual(events[-1]["exitCode"], 0)
+
+    def test_action_enforces_finite_stdin_byte_limit_with_digest_output(self) -> None:
+        self.write_program("main.dart", "STDIN_DIGEST\n")
+        payload = bytes(range(256)) * 4096 + b"\x00"
+        for byte_count in (1048576, 1048577):
+            with self.subTest(stdinBytes=byte_count):
+                data = payload[:byte_count]
+                self.assertEqual(len(data), byte_count)
+                completed = self.invoke_action(self.make_request(stdin_present=True), data)
+                events = decode_events(completed.stdout)
+                self.assertEqual(events[0]["lease"], LEASE)
+                self.assertEqual(completed.stderr, b"")
+                if byte_count == 1048576:
+                    self.assertEqual(completed.returncode, 0)
+                    self.assertEqual([event["event"] for event in events
+                                      if event["event"] != "stdout"], ["accepted", "done"])
+                    self.assertEqual(events[-1]["exitCode"], 0)
+                    self.assertFalse(events[-1]["outputTruncated"])
+                    stdout = "".join(str(event["text"]) for event in events
+                                     if event["event"] == "stdout")
+                    expected = {"bytes": byte_count, "sha256": hashlib.sha256(data).hexdigest()}
+                    self.assertEqual(stdout, json.dumps(expected, separators=(",", ":")))
+                    self.assertLessEqual(len(stdout.encode("utf-8")), 128)
+                else:
+                    self.assertEqual(completed.returncode, 2)
+                    self.assertEqual([event["event"] for event in events], ["accepted", "error"])
+                    self.assertEqual(events[-1]["code"], "bad_request")
+                    self.assertEqual(events[-1]["exitCode"], 2)
 
     def test_action_rejects_untrusted_request_before_stdout_with_fixed_bounded_stderr(self) -> None:
         request = self.make_request()
