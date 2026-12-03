@@ -56,7 +56,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             isShrinkResources = false
             // The producer emits an unsigned package. Common ephemeral signing
             // for the two-APK gate and official central signing happen in CI.
