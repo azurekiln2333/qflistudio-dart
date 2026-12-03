@@ -88,6 +88,29 @@ raise SystemExit(0)
 '''
 
 
+def raw_request_json(value: dict[str, object], *, raw_values: dict[str, str | bytes] | None = None,
+                    omitted: tuple[str, ...] = (),
+                    extra_fields: tuple[tuple[str, str], ...] = ()) -> bytes:
+    replacements = {} if raw_values is None else raw_values
+    fields: list[bytes] = []
+    for key, item in value.items():
+        if key in omitted:
+            continue
+        encoded_key = json.dumps(key, separators=(",", ":")).encode("utf-8")
+        replacement = replacements.get(key)
+        if replacement is None:
+            encoded_value = json.dumps(item, separators=(",", ":")).encode("utf-8")
+        elif isinstance(replacement, bytes):
+            encoded_value = replacement
+        else:
+            encoded_value = replacement.encode("utf-8")
+        fields.append(encoded_key + b":" + encoded_value)
+    for key, raw_value in extra_fields:
+        encoded_key = json.dumps(key, separators=(",", ":")).encode("utf-8")
+        fields.append(encoded_key + b":" + raw_value.encode("utf-8"))
+    return b"{" + b",".join(fields) + b"}"
+
+
 def decode_events(stdout: bytes) -> list[dict[str, object]]:
     lines = stdout.splitlines()
     if not lines:
@@ -222,6 +245,153 @@ class HostDriverIntegrationTests(unittest.TestCase):
         self.assertGreater(len(completed.stderr), 0)
         self.assertLessEqual(len(completed.stderr), 4096)
         self.assertNotIn(b"not-a-canonical-session", completed.stderr)
+
+    def assert_preaccept_rejection(self, completed: subprocess.CompletedProcess[bytes]) -> None:
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, b"")
+        self.assertGreater(len(completed.stderr), 0)
+        self.assertLessEqual(len(completed.stderr), 4096)
+
+    def assert_correlated_bad_request(self, completed: subprocess.CompletedProcess[bytes]) -> None:
+        self.assertEqual(completed.returncode, 2)
+        events = decode_events(completed.stdout)
+        self.assertEqual([event["event"] for event in events], ["accepted", "error"])
+        self.assertEqual(events[-1]["code"], "bad_request")
+
+    def test_action_rejects_fractional_exponent_and_unbounded_integer_timeout_after_acceptance(self) -> None:
+        huge_integer = "9" * 128
+        for token in ("1000.5", "1000.0", "1e3", huge_integer):
+            with self.subTest(timeoutMs=token[:24]):
+                raw = raw_request_json(self.make_request(), raw_values={"timeoutMs": token})
+                self.assert_correlated_bad_request(self.invoke_action(raw))
+
+    def test_action_correlates_missing_and_wrong_type_semantic_fields(self) -> None:
+        wrong_types = {
+            "action": "null",
+            "language": "false",
+            "projectRoot": "null",
+            "entry": "[]",
+            "outputDir": "{}",
+            "assetsRoot": "null",
+            "timeoutMs": '"5000"',
+            "stdinPresent": '"false"',
+            "argv": "{}",
+        }
+        for field, wrong_type in wrong_types.items():
+            with self.subTest(field=field, problem="missing"):
+                missing = raw_request_json(self.make_request(), omitted=(field,))
+                self.assert_correlated_bad_request(self.invoke_action(missing))
+            with self.subTest(field=field, problem="wrong-type"):
+                malformed = raw_request_json(self.make_request(), raw_values={field: wrong_type})
+                self.assert_correlated_bad_request(self.invoke_action(malformed))
+
+    def test_action_rejects_untrusted_syntax_duplicate_keys_unknown_keys_and_correlation_preaccept(self) -> None:
+        valid = raw_request_json(self.make_request())
+        duplicate_top_level = valid[:-1] + b',"action":"run"}'
+        duplicate_nested_lease = valid.replace(
+            b'"lease":{', b'"lease":{"abi":"x86_64",', 1)
+        unknown_top_level = raw_request_json(
+            self.make_request(), extra_fields=(("unexpected", "true"),))
+        invalid_lease = self.make_request()
+        invalid_lease["lease"]["unexpected"] = "value"
+        missing_correlation = raw_request_json(self.make_request(), omitted=("lease",))
+        wrong_protocol_type = raw_request_json(self.make_request(), raw_values={"protocol": "1"})
+        wrong_session_type = raw_request_json(self.make_request(), raw_values={"sessionId": "null"})
+        wrong_lease_type = raw_request_json(self.make_request(), raw_values={"lease": "null"})
+        wrong_correlation = raw_request_json(
+            self.make_request(), raw_values={"protocol": '"qfli-toolchain/1\\u0000"'})
+        invalid_session = raw_request_json(
+            self.make_request(), raw_values={"sessionId": '"0123456789abcdef0123456789abcdef\\u0000"'})
+        unescaped_nul = raw_request_json(
+            self.make_request(), raw_values={"entry": b'"main.\x00dart"'})
+        malformed_syntax = valid[:-1]
+        cases = {
+            "malformed-json": malformed_syntax,
+            "unescaped-nul": unescaped_nul,
+            "duplicate-top-level": duplicate_top_level,
+            "duplicate-lease-key": duplicate_nested_lease,
+            "unknown-top-level": unknown_top_level,
+            "unknown-lease-key": raw_request_json(invalid_lease),
+            "missing-lease": missing_correlation,
+            "wrong-protocol-type": wrong_protocol_type,
+            "wrong-session-type": wrong_session_type,
+            "wrong-lease-type": wrong_lease_type,
+            "wrong-protocol": wrong_correlation,
+            "invalid-session-with-escaped-nul": invalid_session,
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                self.assert_preaccept_rejection(self.invoke_action(raw))
+
+    def test_action_rejects_noncanonical_and_overflow_lease_versions_preaccept(self) -> None:
+        for version in ("0", "01", "9223372036854775808"):
+            with self.subTest(longVersionCode=version):
+                request = self.make_request()
+                request["lease"]["longVersionCode"] = version
+                self.assert_preaccept_rejection(self.invoke_action(request))
+
+    def test_action_accepts_maximum_signed_int64_lease_version(self) -> None:
+        self.write_program("main.dart", "OUT:max-version\n")
+        request = self.make_request()
+        request["lease"]["longVersionCode"] = "9223372036854775807"
+        completed = self.invoke_action(request)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        events = decode_events(completed.stdout)
+        self.assertEqual(events[0]["lease"], request["lease"])
+        self.assertEqual(events[-1]["event"], "done")
+
+    def test_action_enforces_entry_utf8_byte_limit_and_rejects_controls_and_escaped_nul(self) -> None:
+        exact_limit_name = ("é" * 117) + "a.dart"
+        self.assertLess(len(exact_limit_name), 240)
+        self.assertEqual(len(exact_limit_name.encode("utf-8")), 240)
+        self.write_program(exact_limit_name, "OUT:utf8-limit\n")
+        exact_limit = self.invoke_action(self.make_request(entry=exact_limit_name))
+        self.assertEqual(exact_limit.returncode, 0, exact_limit.stderr)
+        self.assertEqual(decode_events(exact_limit.stdout)[-1]["event"], "done")
+
+        over_limit_name = ("a" * 236) + ".dart"
+        self.assertEqual(len(over_limit_name.encode("utf-8")), 241)
+        for codepoint in (*range(0x20), 0x7F):
+            control = chr(codepoint)
+            with self.subTest(control=codepoint):
+                entry = f"invalid{control}.dart"
+                if codepoint != 0:
+                    self.write_program(entry, "OUT:must-not-run\n")
+                raw = raw_request_json(
+                    self.make_request(entry=entry),
+                    raw_values={"entry": json.dumps(entry, separators=(",", ":"))})
+                self.assert_correlated_bad_request(self.invoke_action(raw))
+        too_long = raw_request_json(self.make_request(entry=over_limit_name))
+        self.assert_correlated_bad_request(self.invoke_action(too_long))
+
+    def test_action_rejects_escaped_nul_argv_after_acceptance(self) -> None:
+        request = self.make_request()
+        request["argv"] = ["argument\x00with-nul"]
+        raw = raw_request_json(request)
+        self.assert_correlated_bad_request(self.invoke_action(raw))
+
+    def test_action_runs_through_search_only_nonroot_ancestor_and_restores_permissions(self) -> None:
+        if not hasattr(os, "geteuid"):
+            self.skipTest("search-only directory permissions require POSIX")
+        self.assertNotEqual(os.geteuid(), 0, "the permission test must run as a non-root user")
+        ancestor = self.root / "search-only"
+        project = ancestor / "child" / "project"
+        project.mkdir(parents=True)
+        (project / "sdk-probe").write_text(str(self.sdk), encoding="utf-8")
+        program = project / "main.dart"
+        program.write_text("OUT:search-only-ancestor\n", encoding="utf-8")
+        program.chmod(0o600)
+        ancestor.chmod(0o111)
+        try:
+            request = self.make_request()
+            request["projectRoot"] = str(project)
+            completed = self.invoke_action(request)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            events = decode_events(completed.stdout)
+            self.assertEqual(events[-1]["event"], "done")
+            self.assertTrue(any(event.get("text") == "search-only-ancestor" for event in events))
+        finally:
+            ancestor.chmod(0o700)
 
     def test_action_rejects_a_supported_but_non_host_lease_abi_preaccept(self) -> None:
         request = self.make_request()
