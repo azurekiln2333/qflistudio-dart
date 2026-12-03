@@ -189,20 +189,155 @@ class SdkInventoryTests(unittest.TestCase):
             self.assertNotIn("lib/_internal/kernel.sym", inventory)
 
     def test_stage_inventory_compares_exact_native_and_data_bytes(self) -> None:
-        native = b"android ELF bytes"
+        dartvm = b"dartvm executable bytes"
+        aot = b"dartaotruntime executable bytes"
         data = b"vm platform data"
         package_records = {
-            "bin/dartvm": {"elf": True, "size": len(native), "sha256": sha256(native)},
+            "bin/dartvm": {"elf": True, "size": len(dartvm), "sha256": sha256(dartvm)},
+            "bin/dartaotruntime": {"elf": True, "size": len(aot), "sha256": sha256(aot)},
             "lib/core/core.dart": {"elf": False, "size": len(data), "sha256": sha256(data)},
         }
-        stage = {"libraries": [{"path": "bin/dartvm", "library": "libdartvm.so"}]}
+        stage = {"libraries": [
+            {"path": "bin/dartvm", "library": "libqfli_dartvm.so"},
+            {"path": "bin/dartaotruntime", "library": "libqfli_dart_bin_dartaotruntime.so"},
+        ]}
         entries = [{"path": "lib/core/core.dart", "size": len(data), "sha256": sha256(data)}]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / "libdartvm.so").write_bytes(native)
+            (root / "libqfli_dartvm.so").write_bytes(dartvm)
+            (root / "libqfli_dart_bin_dartaotruntime.so").write_bytes(aot)
             package.verify_sdk_stage_sources(package_records, stage, entries, root, "x86_64")
+            (root / "libqfli_dart_bin_dartaotruntime.so").write_bytes(b"changed")
+            with self.assertRaisesRegex(package.PackageError, "Staged SDK bytes differ from the locked package"):
+                package.verify_sdk_stage_sources(package_records, stage, entries, root, "x86_64")
             with self.assertRaises(package.PackageError):
                 package.verify_sdk_stage_sources(package_records, stage, entries[:-1], root, "x86_64")
+
+
+class SdkStageLoaderTests(unittest.TestCase):
+    ABI = "x86_64"
+    SDK_LIBRARIES = (
+        ("bin/dartvm", "libqfli_dartvm.so"),
+        ("bin/dartaotruntime", "libqfli_dart_bin_dartaotruntime.so"),
+    )
+    REQUIRED_ADAPTERS = ("libqfli_toolchain.so", "libqfli_dart_command.so")
+
+    def create_stage(self, root: Path, *, libraries: tuple[tuple[str, str], ...] | None = None,
+                     adapters: tuple[str, ...] | None = None,
+                     extra_native: tuple[str, ...] = ()) -> tuple[Path, Path]:
+        sdk_stage = root / "sdk-stage"
+        native_stage = root / "native-stage"
+        assets = sdk_stage / "assets"
+        native_root = native_stage / "jniLibs" / self.ABI
+        assets.mkdir(parents=True)
+        native_root.mkdir(parents=True)
+        selected_libraries = self.SDK_LIBRARIES if libraries is None else libraries
+        selected_adapters = self.REQUIRED_ADAPTERS if adapters is None else adapters
+        for _, name in selected_libraries:
+            (native_root / name).write_bytes(synthetic_elf(self.ABI, kind="pie"))
+        for name in selected_adapters:
+            (native_root / name).write_bytes(synthetic_elf(self.ABI, kind="pie"))
+        for name in extra_native:
+            (native_root / name).write_bytes(synthetic_elf(self.ABI, kind="pie"))
+        write_zip(assets / f"dart-sdk-{self.ABI}.zip", [("lib/core/core.dart", b"library core;")])
+        stage = {
+            "version": 1,
+            "id": f"android-{self.ABI}-{'a' * 64}",
+            "sdkVersion": package.SDK_VERSION,
+            "libraries": [{"path": source, "library": name}
+                          for source, name in selected_libraries],
+        }
+        (assets / f"dart-sdk-{self.ABI}.json").write_bytes(package.canonical_json(stage))
+        return sdk_stage, native_stage
+
+    def test_load_accepts_exact_sdk_names_both_executables_and_required_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            sdk_stage, native_stage = self.create_stage(Path(temp))
+            stage, data_zip, entries, sdk_files = package.load_sdk_stage(
+                sdk_stage, native_stage, self.ABI)
+            self.assertEqual({item["path"] for item in stage["libraries"]},
+                             {"bin/dartvm", "bin/dartaotruntime"})
+            self.assertEqual(set(sdk_files), {
+                "libqfli_dartvm.so", "libqfli_dart_bin_dartaotruntime.so"})
+            self.assertEqual([item["path"] for item in entries], ["lib/core/core.dart"])
+            native_names = {path.name for path in (native_stage / "jniLibs" / self.ABI).iterdir()}
+            self.assertEqual(native_names, set(self.REQUIRED_ADAPTERS) | set(sdk_files))
+            package_records = {
+                source: {"elf": True, "size": sdk_files[name].stat().st_size,
+                         "sha256": sha256(sdk_files[name].read_bytes())}
+                for source, name in self.SDK_LIBRARIES
+            }
+            package_records.update({
+                item["path"]: {"elf": False, "size": item["size"], "sha256": item["sha256"]}
+                for item in entries
+            })
+            package.verify_sdk_stage_sources(
+                package_records, stage, entries,
+                native_stage / "jniLibs" / self.ABI, self.ABI)
+            self.assertTrue(data_zip.is_file())
+
+    def test_load_rejects_wrong_stage_name_missing_executable_and_adapter(self) -> None:
+        invalid_fixtures = (
+            ("wrong-name", (("bin/dartvm", "libqfli_dart_lib_dart.so"),
+                             self.SDK_LIBRARIES[1]), self.REQUIRED_ADAPTERS, (),
+             "does not follow stage.ps1"),
+            ("missing-executable", (self.SDK_LIBRARIES[0],), self.REQUIRED_ADAPTERS, (),
+             "omits required executable source"),
+            ("missing-adapter", self.SDK_LIBRARIES, ("libqfli_toolchain.so",), (),
+             "staging inventory differs"),
+            ("unexpected-native", self.SDK_LIBRARIES, self.REQUIRED_ADAPTERS,
+             ("libqfli_dart_bin_dartvm.so",), "staging inventory differs"),
+        )
+        for name, libraries, adapters, extra_native, message in invalid_fixtures:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as temp:
+                sdk_stage, native_stage = self.create_stage(
+                    Path(temp), libraries=libraries, adapters=adapters,
+                    extra_native=extra_native)
+                with self.assertRaisesRegex(package.PackageError, message):
+                    package.load_sdk_stage(sdk_stage, native_stage, self.ABI)
+
+
+class NativeKindClassificationTests(unittest.TestCase):
+    SDK_EXECUTABLES = {
+        "bin/dartvm": "libqfli_dartvm.so",
+        "bin/dartaotruntime": "libqfli_dart_bin_dartaotruntime.so",
+    }
+    ADAPTERS = ("libqfli_toolchain.so", "libqfli_dart_command.so")
+
+    def create_native_inventory(self, root: Path, *, wrong_sdk_kind: str | None = None
+                                ) -> tuple[list[dict[str, object]], dict[str, Path]]:
+        records: list[dict[str, object]] = []
+        roots: dict[str, Path] = {}
+        for abi in package.ABIS:
+            native_root = root / abi
+            native_root.mkdir()
+            roots[abi] = native_root
+            files = [(name, "pie") for name in self.SDK_EXECUTABLES.values()]
+            files.extend((name, "pie") for name in self.ADAPTERS)
+            if wrong_sdk_kind is not None:
+                wrong_name = self.SDK_EXECUTABLES[wrong_sdk_kind]
+                files = [(name, "shared" if name == wrong_name else kind)
+                         for name, kind in files]
+            for name, kind in files:
+                data = synthetic_elf(abi, kind=kind)
+                (native_root / name).write_bytes(data)
+                records.append({"file": name, "abi": abi, "kind": kind,
+                                "size": len(data), "sha256": sha256(data)})
+        records.sort(key=lambda item: (item["abi"], item["file"]))
+        return records, roots
+
+    def test_sdk_executable_source_names_are_required_to_be_pie(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            records, roots = self.create_native_inventory(Path(temp))
+            package.validate_native_set(records, roots)
+
+    def test_sdk_shared_object_kind_cannot_masquerade_as_executable_source(self) -> None:
+        for source in self.SDK_EXECUTABLES:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temp:
+                records, roots = self.create_native_inventory(Path(temp), wrong_sdk_kind=source)
+                with self.assertRaisesRegex(package.PackageError,
+                                            "Known Android SDK executable source is not PIE"):
+                    package.validate_native_set(records, roots)
 
 
 class CompletePackageInventoryTests(unittest.TestCase):
@@ -241,12 +376,30 @@ class CompletePackageInventoryTests(unittest.TestCase):
 
     def test_apk_rejects_post_inventory_native_byte_change(self) -> None:
         apk = self.root / "changed.apk"
-        write_apk_fixture(apk, self.fixture)
         original = self.fixture["prepared"]["nativeFiles"][0]
-        replacement = synthetic_elf(original["abi"], kind="pie", needed=("libc.so",))
-        with zipfile.ZipFile(apk, "a") as archive:
-            archive.writestr(f"lib/{original['abi']}/{original['file']}", replacement)
-        with self.assertRaises(package.PackageError):
+        member_name = f"lib/{original['abi']}/{original['file']}"
+        original_bytes = (self.fixture["preparedDir"] / "jniLibs" /
+                          original["abi"] / original["file"]).read_bytes()
+        replacement = bytearray(original_bytes)
+        replacement[-1] ^= 1
+        self.assertNotEqual(bytes(replacement), original_bytes)
+
+        entries: list[tuple[str, bytes]] = []
+        base_apk = self.root / "unique-members-base.apk"
+        write_apk_fixture(base_apk, self.fixture)
+        with zipfile.ZipFile(base_apk, "r") as base:
+            for info in base.infolist():
+                data = base.read(info.filename)
+                entries.append((info.filename,
+                                bytes(replacement) if info.filename == member_name else data))
+        write_zip(apk, entries)
+
+        with zipfile.ZipFile(apk, "r") as rebuilt:
+            names = [info.filename for info in rebuilt.infolist()]
+            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual(rebuilt.read(member_name), bytes(replacement))
+        with self.assertRaisesRegex(package.PackageError,
+                                    "Final APK native bytes differ from post-strip inventory"):
             package.check_apk_payload(apk, self.fixture["preparedDir"], self.fixture["prepared"])
 
 
