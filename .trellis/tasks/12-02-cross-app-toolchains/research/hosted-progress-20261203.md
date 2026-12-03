@@ -192,3 +192,59 @@ Root owns commit, push and exact-head hosted validation. Core source mapping
 commit `5d0b8ac` remains research only; Core stays pinned to
 `8e031313ffc8d531c5a6b4d131f721f35da04c86`, and OHOS cross-app availability,
 candidate publication and final promotion remain unchanged.
+
+## Exact source cdbaa644: confirmed packaging heap exhaustion
+
+PR #2 source `cdbaa644d43fad89ee146b5aa82eaa278b82cf54`, app run
+`47133829964`, pull_request attempt 1:
+
+| Job | Job ID | Conclusion |
+| --- | --- | --- |
+| Windows x64 product | 144350414401 | success |
+| Linux x64 product | 144350415058 | success |
+| Dart toolchain host boundaries | 144350415188 | success |
+| Android x86_64 product | 144350415209 | success |
+| Android arm64-v8a product | 144350415238 | success |
+| Universal extension inspection/runtime | 144353341187 | failure |
+
+The extension log identifies exact PR source `cdbaa644` in its synthetic
+merge checkout (line 135). Two-ABI preparation succeeded at 15:28:48 UTC on
+December 3, 2026 (line 967). Resource diagnostics reported 84 GiB free disk,
+14763 MiB available memory, a 555 MiB prepared tree and a 571 MiB native stage
+(lines 999-1007). The actual Gradle daemon command used `-Xmx512m` (line 1022).
+
+The nested packaging cause is now confirmed, not a hypothesis:
+
+```text
+java.lang.OutOfMemoryError: Java heap space
+  NoCopyByteArrayOutputStream.<init>(NoCopyByteArrayOutputStream.java:27)
+  Compressor.deflate(Compressor.java:35)
+  BytesSource.build(BytesSource.java:89)
+```
+
+The wrapping stack includes `ApkFlinger.close(ApkFlinger.kt:246)`
+(lines 4615-4619); the heap-allocation cause is at lines 4654-4657.
+`:packageRelease` failed at 15:29:48 UTC. Final APK verification and the Android
+runtime diagnostic were not reached. The five successful host/product jobs
+are separate evidence, not extension or runtime acceptance.
+
+The daemon command in this exact run used `-Xmx512m` (line 1022).
+The standalone settings root is `android/toolchain`; the existing `-Xmx8G`
+setting is only in `android/gradle.properties:1`. The new
+`android/toolchain/gradle.properties` supplies an explicit heap setting at the
+standalone build root. This conclusion uses the observed command and source
+configuration, not an unread documentation source.
+
+The authorized correction adds only `android/toolchain/gradle.properties`:
+
+```properties
+# The standalone SDK package build owns its Gradle heap settings.
+org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
+```
+
+Existing hosted resource diagnostics and `--stacktrace --info` remain intact.
+No compression, SDK bytes, ABI, Core pin, capability or verification rule is
+changed. This source edit has not been executed or validated locally and has
+no hosted success receipt yet. Root owns commit/push and fresh exact-head
+hosted validation; independent p6 review follows. Candidate publication,
+final promotion and OHOS cross-app availability remain unchanged.
