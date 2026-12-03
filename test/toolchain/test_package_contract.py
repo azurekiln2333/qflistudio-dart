@@ -573,6 +573,37 @@ class CompletePackageInventoryTests(unittest.TestCase):
         self.assertEqual(report["assetFiles"], 4)
         self.assertEqual(report["apkSha256"], sha256(apk.read_bytes()))
 
+    def test_apk_rejects_dex_magic_and_java_extensions(self) -> None:
+        base_apk = self.root / "valid-base.apk"
+        write_apk_fixture(base_apk, self.fixture)
+        with zipfile.ZipFile(base_apk, "r") as baseline:
+            baseline_entries = [(info.filename, baseline.read(info.filename))
+                                for info in baseline.infolist()]
+
+        cases = (
+            ("payload.bin", b"dex\n035\x00"),
+            ("runtime.class", b"Java class bytes"),
+            ("renamed.dex", b"non-DEX file bytes"),
+            ("dependencies.jar", b"JAR file bytes"),
+            ("classes2.dex", b"non-DEX multidex member"),
+        )
+        for member_name, payload in cases:
+            with self.subTest(member=member_name):
+                apk = self.root / f"rejected-{member_name.replace('.', '-')}.apk"
+                write_zip(apk, [*baseline_entries, (member_name, payload)])
+
+                with zipfile.ZipFile(apk, "r") as candidate:
+                    names = [info.filename for info in candidate.infolist()]
+                    self.assertEqual(len(names), len(set(names)))
+                    self.assertEqual(candidate.read(member_name), payload)
+
+                with self.assertRaises(package.PackageError) as caught:
+                    package.check_apk_payload(
+                        apk, self.fixture["preparedDir"], self.fixture["prepared"])
+                self.assertEqual(
+                    str(caught.exception),
+                    f"Standalone extension contains DEX/Java payload: {member_name}")
+
     def test_manifest_rejects_archive_file_mismatch_and_missing_abi(self) -> None:
         for mutation in ("wrong_archive", "missing_abi"):
             fixture = make_package_fixture(self.root / mutation, package, CAPABILITIES)
