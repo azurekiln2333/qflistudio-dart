@@ -37,3 +37,10 @@ Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve
 - Pi p5 owns hosted black-box regressions for legal fractional/exponent numbers, semantic missing/wrong-type values, invalid envelopes/leases, UTF-8 entry bounds and search-only ancestors.
 - Root preserves exact contract objects, commits each stable unit and tracks hosted CI. Next owns snapshot collection, budgets, freeze and supervisor cleanup.
 - No Core pin change, candidate publication or availability claim follows from this amendment alone.
+
+## Amendment 3 implementation
+
+- Current complete authority: `research/amendment3/design.md`, Next `2ceb001003b4185b01544242116bb7fb0d07e1e4`.
+- Pi p3 tightens queryModes validation in the packager. Pi p5 adds the frozen canonical byte/digest vectors and action-specific negative cases to hosted tests.
+- Native compiled-ABI preaccept and semantic escaped-NUL behavior stay as implemented. Root records exact-head hosted evidence before accepting the unit.
+- Preserved acquisition, signing classification, Core S3 and actual Next UID execution remain independent gates.

@@ -34,3 +34,22 @@ Request parsing accepts legal JSON number tokens without rounding or coercion. T
 Next owns a complete private snapshot of project input, unsaved content and local dependencies: 33554432 bytes, 4096 regular files, at most 64 path components and 240 UTF-8 bytes per path. Verified SDK/assets have their separate inventory. The snapshot stays fixed until confirmed process and stream cleanup. This does not establish a hostile same-UID sandbox. Dart retains pathname-based import semantics and descriptor-bound compile output.
 
 Core S3, the actual Next UID harness and preserved-binary acquisition remain open dependencies. This contract commit is not a green implementation pin or runtime/release evidence.
+
+## Amendment 3 adoption
+
+Accepted 2026-12-03: Next `2ceb001003b4185b01544242116bb7fb0d07e1e4`.
+Exact design blob: `8117175f49c174d190b340e29d4851a4bc8dba34`.
+The four files in `research/amendment3/` were copied directly from immutable
+Git objects and hash-compared. The canonical-vector blob is
+`e08296014837f5095f462db3e62af126d8a6bb85`.
+
+This is the current complete contract. It fixes recursive canonical string
+escaping and scalar key order, requires queryModes only for query, preserves
+compiled-driver ABI rejection before accepted, and sends semantic escaped-NUL
+entry/argv failures after accepted. The native unit already preserves those
+request boundaries. Hosted canonical-vector and queryModes checks follow.
+
+Snapshot, OHOS and closed release-record rules remain unchanged. Preserved
+acquisition and signature classification are separate, unadopted proposals.
+Core S3 and Next UID harness/verifier pins remain undelivered. This adoption
+does not establish device execution or candidate eligibility.
