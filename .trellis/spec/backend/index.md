@@ -25,6 +25,7 @@ is the sibling package `../qflistudio-core`.
 | [Logging Guidelines](./logging-guidelines.md) | No logging package; `debugPrint` / `developer.log` | Documented |
 | [Native Dart Runtime](./dart-native-runtime.md) | Official Android/desktop VM, SDK packaging and Kernel compilation | Android and desktop implemented; iOS native port pending |
 | [Release Artifacts](./release-artifacts.md) | Central signer selectors, APK/HAP/APP identity and exact-SHA CI | Product rollout contract |
+| [Cross-app Dart Boundary](./dart-toolchain-boundary.md) | Request trust, SDK byte inventory and separate runtime evidence gates | Implementation in progress |
 | [Dart HAP Inspection](./dart-hap-inspection.md) | Frozen package identity, ABI, permission, assets and evidence boundaries | Python fixtures verified; device gate separate |
 | [Dart Offline Native Host](./dart-offline-host.md) | Native URL refusal and preserved local platform routes | Host behavior verified; target rebuild pending |
 | [Portable Dart Runtime](./dart-portable-runtime.md) | Vendored AST interpreter, offline IO, real isolates and lifecycle | Host verified; OHOS installed gate pending |
