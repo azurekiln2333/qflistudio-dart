@@ -268,10 +268,10 @@ jobs:
         run: python3 -m unittest discover -s test/toolchain -p 'test_*.py' -v
 
   toolchain-package:
-    name: Inspect the universal Dart extension
+    name: Inspect and exercise the universal Dart extension
     needs: [toolchain-host]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       TOOLCHAIN_NDK_VERSION: '29.0.14206865'
@@ -361,6 +361,38 @@ jobs:
           path: ${{ runner.temp }}/toolchain-package-report.json
           if-no-files-found: error
           retention-days: 14
+      - name: Enable hosted KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Exercise the real Android Dart SDK through both adapters
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          QFLI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          emulator-port: 5554
+          disable-linux-hw-accel: false
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: ${{ github.workspace }}
+          script: python3 tool/ci/android_toolchain_runtime.py --apk android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk --prepared "$RUNNER_TEMP/toolchain-prepared" --output "$RUNNER_TEMP/android-dart-runtime"
+      - name: Preserve Android runtime diagnostic evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dart-toolchain-android-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-dart-runtime/android-runtime-report.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Record the open integration gates
         shell: bash
         run: |
@@ -368,5 +400,6 @@ jobs:
             '## Dart extension package inspection' \
             '' \
             'Both ABIs and final APK bytes passed package checks.' \
-            'Real Android VM actions, the actual Next UID gate, and Core receiver integration remain separate required checks.' \
+            'The real Android SDK passed source and source-free Kernel checks under shell UID 2000.' \
+            'The actual Next UID, signer, 16 KiB runtime, supervisor and Core receiver gates remain open.' \
             'This preparation job does not publish a candidate or promote a final extension.' >> "$GITHUB_STEP_SUMMARY"
