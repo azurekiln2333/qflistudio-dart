@@ -249,9 +249,13 @@ def validate_action(action: Any, languages: list[str], label: str) -> dict[str, 
         require_string(item["analysisLevel"], f"{label}.analysisLevel", r"(?:syntax|semantic)")
     if action_name == "analyze" and "analysisLevel" not in item:
         fail(f"{label}.analysisLevel is required for analyze")
-    if "queryModes" in item:
+    if action_name == "query":
+        if "queryModes" not in item:
+            fail(f"{label}.queryModes is required for query")
         unique_strings(item["queryModes"], f"{label}.queryModes",
                        r"(?:statement|script)", 1, 2)
+    elif "queryModes" in item:
+        fail(f"{label}.queryModes is forbidden for {action_name}")
     if "stdinPolicy" in item:
         require_string(item["stdinPolicy"], f"{label}.stdinPolicy",
                        r"(?:request-only|request-preferred-project-input-file-fallback|project-input-file|none)")
