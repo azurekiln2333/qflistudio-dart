@@ -202,6 +202,10 @@ def require_string(value: Any, label: str, pattern: str | None = None,
     return value
 
 
+def require_sha256(value: Any, label: str) -> str:
+    return require_string(value, label, r"[0-9a-f]{64}")
+
+
 def require_int(value: Any, label: str, minimum: int, maximum: int) -> int:
     if type(value) is not int or not minimum <= value <= maximum:
         fail(f"{label} must be an integer in {minimum}..{maximum}")
