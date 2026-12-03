@@ -9,3 +9,4 @@
 {"reason": "Adopted closed candidate gate promotion evidence and direct outputs", "file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment1/release-gate/next-gate-contract-draft.md"}
 {"file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment2/design.md", "reason": "Current frozen Android parser and project snapshot authority at Next9e74ae6"}
 {"file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment3/design.md", "reason": "Current full authority at Next2ceb001; canonical bytes, queryModes and ABI/NUL correlation"}
+{"file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment4/design.md", "reason": "Current full authority Next bd9a9e5; decoded opaque ASCII engine/archive/artifact IDs and A45"}
