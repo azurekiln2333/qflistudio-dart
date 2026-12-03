@@ -197,10 +197,10 @@ def materialize(apk: Path, prepared_dir: Path, root: Path) -> tuple[dict, dict, 
         for record in native:
             with archive.open(f"lib/{ABI}/{record['file']}") as source:
                 copy_record(source, root / "native" / record["file"], record)
-        for record in assets["archives"]:
+        for index, record in enumerate(assets["archives"]):
             if record["abi"] not in (ABI, "common"):
                 continue
-            target = root / "archives" / (record["id"] + ".zip")
+            target = root / "archives" / f"archive-{index}.zip"
             with archive.open("assets/" + record["assetPath"]) as source:
                 copy_record(source, target, record)
             with zipfile.ZipFile(target) as data_archive:

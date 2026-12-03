@@ -206,6 +206,10 @@ def require_string(value: Any, label: str, pattern: str | None = None,
     return value
 
 
+def require_opaque_ascii_token(value: Any, label: str) -> str:
+    return require_string(value, label, r"[\x21-\x7e]{1,64}")
+
+
 def require_sha256(value: Any, label: str) -> str:
     return require_string(value, label, r"[0-9a-f]{64}")
 
@@ -236,7 +240,7 @@ def validate_action(action: Any, languages: list[str], label: str) -> dict[str, 
     item = require_object(action, required, label, optional)
     action_name = require_string(item["action"], f"{label}.action",
                                  r"(?:compile|run|analyze|validate|format|query|preview)")
-    require_string(item["engine"], f"{label}.engine", r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+    require_opaque_ascii_token(item["engine"], f"{label}.engine")
     require_string(item["mode"], f"{label}.mode",
                    r"(?:artifact|source-interpreter|vm|native-shared-object|diagnostics|document|project-engine|document-preview)")
     action_languages = unique_strings(item["languages"], f"{label}.languages",
@@ -1361,10 +1365,7 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
     if len(assets["archives"]) != len(ABIS):
         fail("Universal Dart package requires exactly one data archive per ABI")
     expected_archives = {
-        f"dart-sdk-{abi}": {
-            "abi": abi,
-            "assetPath": f"qfli-toolchain/data/dart-sdk-{abi}.zip",
-        }
+        abi: f"qfli-toolchain/data/dart-sdk-{abi}.zip"
         for abi in ABIS
     }
     archives_by_id: dict[str, dict[str, Any]] = {}
@@ -1372,16 +1373,15 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
     archive_entries: dict[str, dict[str, dict[str, Any]]] = {}
     for archive in assets["archives"]:
         require_object(archive, {"id", "assetPath", "abi", "size", "sha256"}, "asset archive")
-        archive_id = require_string(archive["id"], "archive.id", r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+        archive_id = require_opaque_ascii_token(archive["id"], "archive.id")
         asset_path = canonical_path(archive["assetPath"], "archive.assetPath")
         require_string(archive["abi"], "archive.abi", r"(?:arm64-v8a|x86_64|common)")
         if not asset_path.startswith("qfli-toolchain/"):
             fail("Data archive APK assetPath escapes qfli-toolchain")
         if archive_id in archives_by_id or asset_path in archive_paths:
             fail("Archive IDs and APK asset paths must be globally unique")
-        expected_archive = expected_archives.get(archive_id)
-        if (expected_archive is None or archive["abi"] != expected_archive["abi"]
-                or asset_path != expected_archive["assetPath"]):
+        expected_asset_path = expected_archives.get(archive["abi"])
+        if expected_asset_path is None or asset_path != expected_asset_path:
             fail(f"Dart data archive identity/path/ABI is not canonical: {archive_id}")
         require_int(archive["size"], "archive.size", 1, MAX_NATIVE_SIZE)
         require_sha256(archive["sha256"], "archive.sha256")
@@ -1392,7 +1392,7 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
         archive_entries[archive_id] = {item["path"]: item for item in entries}
         archives_by_id[archive_id] = archive
         archive_paths.add(asset_path)
-    if set(archives_by_id) != set(expected_archives):
+    if {archive["abi"] for archive in archives_by_id.values()} != set(ABIS):
         fail("Dart data archive inventory is incomplete")
     check_path_set(archive_paths, "APK data archive assets")
     file_paths: set[str] = set()
@@ -1404,8 +1404,7 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
         require_int(record["size"], "asset file.size", 0, MAX_DATA_BYTES)
         require_sha256(record["sha256"], "asset file.sha256")
         source = require_object(record["source"], {"archive", "entry"}, "asset file.source")
-        archive_id = require_string(source["archive"], "asset file source archive",
-                                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+        archive_id = require_opaque_ascii_token(source["archive"], "asset file source archive")
         entry = canonical_path(source["entry"], "asset file archive entry")
         archive = archives_by_id.get(archive_id)
         file_abi = require_string(record["abi"], "asset file ABI", r"(?:arm64-v8a|x86_64|common)")
@@ -1433,7 +1432,7 @@ def validate_installed_manifest(manifest: Any, prepared: dict[str, Any],
     }
     if not required_data.issubset(file_paths):
         fail(f"Installed Dart SDK data inventory is incomplete: {sorted(required_data-file_paths)}")
-    if not archive_entries["dart-sdk-arm64-v8a"] or not archive_entries["dart-sdk-x86_64"]:
+    if any(not entries for entries in archive_entries.values()):
         fail("Dart SDK data archive is empty")
     for archive_id, entries in archive_entries.items():
         if set(entries) != referenced[archive_id]:
