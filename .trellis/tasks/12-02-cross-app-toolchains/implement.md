@@ -44,3 +44,10 @@ Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve
 - Pi p3 tightens queryModes validation in the packager. Pi p5 adds the frozen canonical byte/digest vectors and action-specific negative cases to hosted tests.
 - Native compiled-ABI preaccept and semantic escaped-NUL behavior stay as implemented. Root records exact-head hosted evidence before accepting the unit.
 - Preserved acquisition, signing classification, Core S3 and actual Next UID execution remain independent gates.
+
+## Android SDK component runtime gate
+
+- Pi p6 owns `tool/ci/android_toolchain_runtime.py` and `research/android-runtime-harness.md`. Pi p3 reviews package API compatibility; Pi p5 reviews behavioral assertions and owns host regressions.
+- Root invokes the helper inside the pinned emulator action after final APK inspection. It runs the actual packaged x86_64 SDK under shell UID 2000 on API 29, checks finite input/source/import/file I/O and both source-free Kernel routes, and uploads only the bounded diagnostic report.
+- Reports separate exact PR source SHA from the synthetic checkout SHA. They explicitly leave Next runtime acceptance and the complete protocol boundary matrix unpassed.
+- SDK staging must include hidden files/directories. The only source exclusion stays `.sym`; locked package-to-stage byte equality remains mandatory.

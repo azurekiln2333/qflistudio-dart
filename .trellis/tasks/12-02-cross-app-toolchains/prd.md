@@ -6,7 +6,7 @@ Let QFLIStudio compile Dart source to Kernel and run Dart source or Kernel throu
 
 ## Authority and scope
 
-The user approved implementation on 2026-12-02. Next froze contract commit `8be1e97651bd7a3ebd64e1ef2018bd5328b8ee5c`; its design is the semantic authority. The original portable copy is `research/frozen-next-contract.md`. Amendment 1 at `a22773e89f6a04bfcb3006342c10da84fd1217cb` is current authority, preserved under `research/amendment1/`. Next integrated the documents at `f2f40db51cc9fa2fa9e87c75f24e3921548aae82`.
+The user approved implementation on 2026-12-02. Current complete authority is Next revision 1 amendment 3, `2ceb001003b4185b01544242116bb7fb0d07e1e4`, preserved under `research/amendment3/`. Amendment 2 settles Android snapshot and parser boundaries. Amendment 1 remains the source for unchanged closed release records under `research/amendment1/release-gate/`. Earlier immutable receipts and the original `research/frozen-next-contract.md` remain historical evidence.
 
 Requirements:
 

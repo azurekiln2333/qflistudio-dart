@@ -14,6 +14,7 @@ Pinned SDK lock -> existing stage.ps1 -> inventoried installed ELF plus data ZIP
 - `android/toolchain/`: standalone pure Android module, native packaging configuration, generated-manifest/resource inputs. Reuse pinned Android tooling and SDK staging rather than Flutter dependencies.
 - `toolchain/capabilities.json`: canonical full-document source with truthful platform profiles.
 - `tool/ci/package_android_toolchain.py`: build-time inventory/resource/provenance generation and final APK verification. Reuse existing SDK staging outputs. Validate final ELF bytes after stripping and ZIP alignment.
+- `tool/ci/android_toolchain_runtime.py`: hosted API-29 x86_64 shell-UID diagnostic for the verified APK's actual SDK and adapters. Keep its source/Kernel evidence separate from the Next UID, signing, supervisor and 16 KiB runtime gate.
 - `test/toolchain/`: hosted protocol/CLI/package boundary fixtures and behavioral checks.
 - `.github/workflows/application-build.yml`: exact extension producer. Add independent hosted native tests and packaging jobs; upload after action/package gates. `.github/workflows/cloud-checks.yml` only if an existing job is the correct host-test owner.
 - `.github/release-artifacts.json`: add the frozen four-field selector after the producer exists.
@@ -38,6 +39,8 @@ SDK lock and existing per-ABI staging remain the inputs. Both ABI ELF inventorie
 ## Dependencies and availability
 
 Independent packaging and driver preparation are permitted before Core S3. Keep the current Core pin until w6A:p1 delivers a green merge receipt. Do not invent exported symbols or duplicate its shared codec in Dart/ArkTS. Adopt amendment 1 release schemas from `research/amendment1/release-gate/`. No full availability claim or acceptance closure without Next UID execution and Core/OHOS integration. Report any contradiction to w6D:p1 before changing the frozen schema.
+
+Next amendment 3 `2ceb001003b4185b01544242116bb7fb0d07e1e4` is current full authority. Next owns a complete private frozen input snapshot through process and stream cleanup, preserving relative import paths. This resolves the previously open cooperating-host pathname agreement; it does not create a malicious same-UID sandbox. Runtime proof of that host implementation remains pending.
 
 ## Review and rollback
 
