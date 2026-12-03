@@ -326,6 +326,17 @@ jobs:
             cmake --build "$build" --parallel 2
             cmake --install "$build" --prefix "$GITHUB_WORKSPACE/native/build/android"
           done
+      - name: Inspect locked SDK executable ELF metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a x86_64; do
+            "$TOOLCHAIN_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+              --file-header --program-headers --dynamic \
+              "native/build/android/jniLibs/$abi/libqfli_dart_bin_dart.so" \
+              "native/build/android/jniLibs/$abi/libqfli_dartvm.so" \
+              "native/build/android/jniLibs/$abi/libqfli_dart_bin_dartaotruntime.so"
+          done
       - name: Generate the complete two-ABI package inventory
         shell: bash
         run: |

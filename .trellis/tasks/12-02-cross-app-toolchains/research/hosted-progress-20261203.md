@@ -29,6 +29,44 @@ files because `Get-ChildItem` lacked `-Force`. Commit
 No package pin, byte verifier, alias repair or `.sym` exclusion was weakened.
 Fresh runs are required for this fix; the earlier successes are not carried over.
 
+## Exact source 297652ad
+
+PR #2 source: `297652adfc6db699f9c3c6828f42c55a83428b97`.
+All listed runs are pull_request attempt 1 at this exact source revision.
+
+| Workflow | Run ID | Conclusion |
+| --- | --- | --- |
+| Cloud source and tooling | 47060180490 | success, 2 jobs |
+| Android native SDK | 47060180240 | success, 2 jobs |
+| Archive SDK inputs | 47060180320 | success, 2 jobs |
+| OHOS application/native | 47060180204 | success, 1 job |
+| Apple applications/native | 47060180201 | success, 3 jobs |
+| Android/Windows/Linux applications | 47060180200 | failure, 5 successful jobs and 1 failed job |
+
+Host job `144093436099` passed CMake, CTest and the complete Python suite,
+including the byte-identical stage.ps1 hidden-file regression. Windows
+`144093436593`, Linux `144093436615`, ARM64 `144093436595` and x86_64
+`144093436842` product jobs succeeded.
+
+Extension job `144099732203` passed staging and native adapter compilation.
+Package preparation then rejected
+`jniLibs/arm64-v8a/libqfli_dart_bin_dart.so` with:
+
+```text
+ELF interpreter is present without a valid Android PIE entry
+```
+
+The current predicate requires ET_DYN, a nonzero entry inside file-backed
+PF_X PT_LOAD bytes, `/system/bin/linker64`, and DF_1_PIE. This log does not
+identify which predicate failed. The next hosted workflow prints the ELF
+header, program headers and dynamic tags for bin/dart, dartvm and
+dartaotruntime in both ABIs before preparation. Package bytes, classifications
+and rejection rules remain unchanged pending that evidence.
+
+The final universal APK and emulator steps did not run. The new shell helper
+therefore has no runtime pass. This failure does not invalidate the successful
+host regression or establish either ABI's complete extension acceptance.
+
 ## Source reviews and remaining gates
 
 Pi p3 reviewed the helper's final-APK/native/archive/file/link materialization
