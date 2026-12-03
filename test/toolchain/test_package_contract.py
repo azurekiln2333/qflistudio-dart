@@ -6,7 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
-import stat
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -395,6 +395,98 @@ class SdkStageLoaderTests(unittest.TestCase):
                     extra_native=extra_native)
                 with self.assertRaisesRegex(package.PackageError, message):
                     package.load_sdk_stage(sdk_stage, native_stage, self.ABI)
+
+
+class StageScriptRoundTripTests(unittest.TestCase):
+    """Run the real stage.ps1 bytes against a synthetic SDK inside a temp root."""
+
+    ABI = "x86_64"
+    SCRIPT = ROOT / "native" / "dart-sdk" / "android" / "stage.ps1"
+    SDK_FILES = (
+        ("bin/dartvm", synthetic_elf(ABI, kind="pie")),
+        ("bin/dart", b"#!/system/bin/sh\nexec dartvm.precompiled\n"),
+        ("bin/dartaotruntime", synthetic_elf(ABI, kind="pie")),
+        ("lib/core/core.dart", b"library core;\n"),
+        ("lib/_internal/vm_platform.dill", b"vm platform data\n"),
+        ("LICENSE", b"Dart SDK license\n"),
+        ("version", b"3.13.5\n"),
+        (".last_build_id", b"last build id\n"),
+        (".hidden/notes.txt", b"hidden directory data\n"),
+        ("bin/resources/devtools/.last_build_id", b"nested devtools build id\n"),
+        ("lib/_internal/kernel.sym", b"symbols that stage.ps1 omits\n"),
+    )
+
+    def stage_synthetic_sdk(self, root: Path) -> Path:
+        sdk = root / "sdk"
+        for relative, data in self.SDK_FILES:
+            path = sdk / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        # The stage.ps1 repo root is PSScriptRoot/../../..; place the identical
+        # script bytes so that resolution lands inside this temporary root.
+        script = root / "native" / "dart-sdk" / "android" / "stage.ps1"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(self.SCRIPT, script)
+        self.assertEqual(script.read_bytes(), self.SCRIPT.read_bytes())
+        return root / "native" / "build" / "android"
+
+    def test_byte_identical_stage_script_round_trips_exact_native_and_data_bytes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qfli-stage-script-") as temp:
+            root = Path(temp)
+            stage_root = self.stage_synthetic_sdk(root)
+            pwsh = shutil.which("pwsh")
+            self.assertIsNotNone(pwsh, "stage.ps1 requires the hosted pwsh tool")
+            completed = subprocess.run(  # noqa: S603 - fixed interpreter and script path
+                [pwsh, "-NoProfile", "-NonInteractive", "-File",
+                 str(root / "native" / "dart-sdk" / "android" / "stage.ps1"),
+                 "-Abi", self.ABI, "-Sdk", str(root / "sdk")],
+                capture_output=True, text=True, check=False, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+
+            sources = dict(self.SDK_FILES)
+            expected_libraries = {
+                "libqfli_dartvm.so": "bin/dartvm",
+                "libqfli_dart_bin_dartaotruntime.so": "bin/dartaotruntime",
+            }
+            native_root = stage_root / "jniLibs" / self.ABI
+            self.assertEqual({path.name for path in native_root.iterdir()},
+                             set(expected_libraries))
+            for name, source in expected_libraries.items():
+                self.assertEqual((native_root / name).read_bytes(), sources[source])
+
+            expected_data = {path: data for path, data in sources.items()
+                             if path not in expected_libraries.values()
+                             and not path.endswith(".sym")}
+            self.assertIn(".last_build_id", expected_data)
+            self.assertIn(".hidden/notes.txt", expected_data)
+            self.assertIn("bin/resources/devtools/.last_build_id", expected_data)
+            assets = stage_root / "assets"
+            data_zip = assets / f"dart-sdk-{self.ABI}.zip"
+            entries = package.zip_regular_entries(data_zip, check_elf=False)
+            self.assertEqual({entry["path"] for entry in entries}, set(expected_data))
+            with zipfile.ZipFile(data_zip, "r") as archive:
+                for path, data in expected_data.items():
+                    with self.subTest(path=path):
+                        self.assertEqual(archive.read(path), data)
+
+            stage = package.parse_json((assets / f"dart-sdk-{self.ABI}.json").read_bytes(),
+                                       "synthetic stage")
+            self.assertEqual(stage["version"], 1)
+            self.assertEqual(stage["sdkVersion"], "3.13.5")
+            self.assertEqual({item["path"]: item["library"] for item in stage["libraries"]},
+                             {source: name for name, source in expected_libraries.items()})
+            for item in stage["libraries"]:
+                self.assertEqual(item["library"], package.sdk_library_name(item["path"]))
+
+            # Locked-package view of the same inventory: ELF sources are native,
+            # every remaining non-.sym source is private data.
+            package_records = {
+                path: {"elf": data.startswith(b"\x7fELF"), "size": len(data),
+                       "sha256": sha256(data)}
+                for path, data in sources.items() if not path.endswith(".sym")
+            }
+            self.assertEqual(set(package_records), set(expected_data) | set(expected_libraries.values()))
+            package.verify_sdk_stage_sources(package_records, stage, entries, native_root, self.ABI)
 
 
 class NativeKindClassificationTests(unittest.TestCase):
