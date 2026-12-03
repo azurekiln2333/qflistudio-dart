@@ -366,6 +366,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer" manifest print \
+            android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk \
+            > "$RUNNER_TEMP/toolchain-compiled-manifest.txt"
+          test "$(wc -c < "$RUNNER_TEMP/toolchain-compiled-manifest.txt")" -le 65536
+          cat "$RUNNER_TEMP/toolchain-compiled-manifest.txt"
           python3 tool/ci/package_android_toolchain.py verify \
             --apk android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk \
             --prepared "$RUNNER_TEMP/toolchain-prepared" \
