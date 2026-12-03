@@ -25,6 +25,25 @@ from fixtures import (make_package_fixture, make_sdk_tar, sha256, synthetic_elf,
 
 
 CAPABILITIES = json.loads((ROOT / "toolchain" / "capabilities.json").read_text(encoding="utf-8"))
+# Exact Next amendment-3 vectors, copied without reserialization.
+# Commit: 2ceb001003b4185b01544242116bb7fb0d07e1e4
+# Git blob: e08296014837f5095f462db3e62af126d8a6bb85
+# Copied vector-file SHA-256: 7dc9305f570ff454750e24ffe04152eef229cdbe1f26a37e8f704ab528b8a2e1
+CANONICAL_VECTORS_PATH = Path(__file__).with_name("capability-canonical-vectors.json")
+MISSING_QUERY_MODES = object()
+
+
+# Synthetic schema fixture only; the Dart capability profile does not advertise query.
+def query_action() -> dict[str, object]:
+    return {
+        "action": "query",
+        "languages": ["dart"],
+        "engine": "sqlite",
+        "mode": "project-engine",
+        "inputs": ["sql"],
+        "outputs": ["query-result"],
+        "queryModes": ["statement"],
+    }
 
 
 class StrictJsonAndCapabilityTests(unittest.TestCase):
@@ -48,6 +67,87 @@ class StrictJsonAndCapabilityTests(unittest.TestCase):
         for raw in (b'{"x":"\\ud800"}', b'{"x":NaN}', b'{"x":Infinity}'):
             with self.subTest(raw=raw), self.assertRaises(package.PackageError):
                 package.parse_json(raw, "fixture")
+
+    def test_amendment3_canonical_vectors_match_exact_bytes_lengths_hex_and_sha256(self) -> None:
+        vectors = json.loads(CANONICAL_VECTORS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(vectors["fixture"], "qfli-capability-canonical-strings/1")
+        self.assertEqual(len(vectors["valid"]), 4)
+        for vector in vectors["valid"]:
+            with self.subTest(vector=vector["id"]):
+                value = package.parse_json(vector["inputJson"].encode("utf-8"), vector["id"])
+                actual = package.canonical_json(value)
+                self.assertEqual(actual, vector["canonical"].encode("utf-8"))
+                self.assertFalse(actual.startswith(b"\xef\xbb\xbf"))
+                self.assertFalse(actual.endswith(b"\n"))
+                self.assertEqual(len(actual), vector["byteLength"])
+                self.assertEqual(actual.hex(), vector["utf8Hex"])
+                self.assertEqual(hashlib.sha256(actual).hexdigest(), vector["sha256"])
+
+    def test_amendment3_canonical_vectors_reject_all_frozen_negative_cases(self) -> None:
+        vectors = json.loads(CANONICAL_VECTORS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(len(vectors["reject"]), 7)
+        for vector in vectors["reject"]:
+            with self.subTest(vector=vector["id"]), self.assertRaises(package.PackageError):
+                package.parse_json(vector["inputJson"].encode("utf-8"), vector["id"])
+
+    def test_query_modes_are_required_nonempty_unique_known_strings_and_preserve_order(self) -> None:
+        for modes in (["statement"], ["script"], ["statement", "script"], ["script", "statement"]):
+            with self.subTest(valid_modes=modes):
+                descriptor = query_action()
+                descriptor["queryModes"] = list(modes)
+                valid = package.validate_action(descriptor, ["dart"], "query")
+                self.assertEqual(valid["queryModes"], modes)
+                encoded = package.canonical_json(valid)
+                self.assertEqual(json.loads(encoded)["queryModes"], modes)
+
+        invalid_cases = (
+            ("missing", MISSING_QUERY_MODES, r"query\.queryModes is required for query"),
+            ("empty", [], r"query\.queryModes must contain 1\.\.2 strings"),
+            ("duplicate", ["statement", "statement"], r"query\.queryModes contains duplicates"),
+            ("unknown", ["batch"], r"query\.queryModes\[0\] has an invalid value: 'batch'"),
+            ("wrong-type-string", "statement", r"query\.queryModes must contain 1\.\.2 strings"),
+            ("wrong-type-null", None, r"query\.queryModes must contain 1\.\.2 strings"),
+            ("wrong-type-object", {"mode": "statement"}, r"query\.queryModes must contain 1\.\.2 strings"),
+            ("wrong-type-integer", 1, r"query\.queryModes must contain 1\.\.2 strings"),
+            ("wrong-type-boolean", True, r"query\.queryModes must contain 1\.\.2 strings"),
+            ("wrong-type-entry", ["statement", 1], r"query\.queryModes\[1\] must be a string"),
+        )
+        for name, modes, message in invalid_cases:
+            with self.subTest(case=name), self.assertRaisesRegex(package.PackageError, message):
+                descriptor = query_action()
+                if modes is MISSING_QUERY_MODES:
+                    del descriptor["queryModes"]
+                else:
+                    descriptor["queryModes"] = modes
+                package.validate_action(descriptor, ["dart"], "query")
+
+    def test_query_modes_are_forbidden_for_nonquery_actions(self) -> None:
+        action_specs = (
+            ("compile", "artifact", ["dart-kernel"]),
+            ("run", "vm", []),
+            ("analyze", "diagnostics", ["diagnostics"]),
+            ("validate", "document", []),
+            ("format", "document", ["formatted-document"]),
+            ("preview", "document-preview", []),
+        )
+        for action_name, mode, outputs in action_specs:
+            with self.subTest(action=action_name):
+                descriptor = {
+                    "action": action_name,
+                    "languages": ["dart"],
+                    "engine": "contract-test",
+                    "mode": mode,
+                    "inputs": ["source"],
+                    "outputs": outputs,
+                }
+                if action_name == "analyze":
+                    descriptor["analysisLevel"] = "syntax"
+                self.assertEqual(package.validate_action(descriptor, ["dart"], action_name), descriptor)
+                descriptor["queryModes"] = ["statement"]
+                with self.assertRaisesRegex(
+                        package.PackageError,
+                        rf"{action_name}\.queryModes is forbidden for {action_name}"):
+                    package.validate_action(descriptor, ["dart"], action_name)
 
     def test_valid_frozen_dual_platform_capability_document(self) -> None:
         self.assertEqual(package.validate_capabilities(CAPABILITIES), CAPABILITIES)
