@@ -31,6 +31,8 @@ int run_action(int argc, char** argv) {
   std::string bytes;
   if (!read_request(argv[2], bytes)) return reject();
   const auto parsed = parse_action_request(bytes);
+  // The lease ABI is part of trusted correlation: the compiled ABI must match
+  // the lease before `accepted`. This is not a post-accept semantic error.
   if (!parsed.correlated || !current_abi(parsed.request.lease.abi)) return reject();
   const auto& request = parsed.request;
   EventWriter writer(request.session_id);

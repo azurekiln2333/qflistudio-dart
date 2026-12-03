@@ -140,7 +140,7 @@ class Parser {
       }
       case '[': return parse_array(out, depth + 1);
       case '{': return parse_object(out, depth + 1);
-      default: return parse_integer(out);
+      default: return parse_number(out);
     }
   }
 
@@ -154,15 +154,21 @@ class Parser {
     return true;
   }
 
-  bool parse_integer(Json& out) {
+  // Validates the RFC 8259 number grammar first, then decides how to store it.
+  // Integer tokens that fit in int64 stay integers. Fractional, exponent and
+  // out-of-range integer tokens keep their exact source spelling in
+  // JsonNumber when the caller allows legal-number tokens, so no rounding,
+  // truncation or string coercion happens. Malformed numbers stay syntax
+  // errors in both modes.
+  bool parse_number(Json& out) {
     const std::size_t start = position_;
     if (take('-') && position_ >= input_.size()) {
-      error_ = "incomplete JSON integer";
+      error_ = "incomplete JSON number";
       return false;
     }
     if (take('0')) {
       if (position_ < input_.size() && input_[position_] >= '0' && input_[position_] <= '9') {
-        error_ = "leading zero in JSON integer";
+        error_ = "leading zero in JSON number";
         return false;
       }
     } else {
@@ -173,15 +179,12 @@ class Parser {
         return false;
       }
     }
-    bool floating = false;
     if (take('.')) {
-      floating = true;
       const auto digits = position_;
       while (position_ < input_.size() && input_[position_] >= '0' && input_[position_] <= '9') ++position_;
       if (digits == position_) { error_ = "incomplete JSON fraction"; return false; }
     }
     if (position_ < input_.size() && (input_[position_] == 'e' || input_[position_] == 'E')) {
-      floating = true;
       ++position_;
       if (position_ < input_.size() && (input_[position_] == '+' || input_[position_] == '-')) ++position_;
       const auto digits = position_;
@@ -190,12 +193,12 @@ class Parser {
     }
     std::int64_t value = 0;
     const auto parsed = std::from_chars(input_.data() + start, input_.data() + position_, value);
-    if (floating || parsed.ec != std::errc{} || parsed.ptr != input_.data() + position_) {
-      if (numbers_ != JsonNumbers::Any) { error_ = "unsupported JSON number"; return false; }
-      out = Json{JsonNumber{std::string(input_.substr(start, position_ - start))}};
-    } else {
+    if (parsed.ec == std::errc{} && parsed.ptr == input_.data() + position_) {
       out = Json{value};
+      return true;
     }
+    if (numbers_ != JsonNumbers::Any) { error_ = "unsupported JSON number"; return false; }
+    out = Json{JsonNumber{std::string(input_.substr(start, position_ - start))}};
     return true;
   }
 
@@ -263,10 +266,9 @@ class Parser {
             error_ = "unpaired JSON low surrogate";
             return false;
           }
-          if (cp == 0) {
-            error_ = "NUL in JSON string";
-            return false;
-          }
+          // An escaped NUL stays in the decoded string. The request envelope
+          // accepts it at syntax level; correlation fields reject it, while
+          // semantic entry/argv fields report bad_request after `accepted`.
           append_utf8(out, cp);
           break;
         }

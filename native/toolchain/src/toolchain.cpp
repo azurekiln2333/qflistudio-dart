@@ -23,20 +23,65 @@ bool hex(std::string_view value, std::size_t size) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
   });
 }
-bool version(std::string_view value) {
-  if (value.empty() || value.size() > 19 || (value.size() > 1 && value[0] == '0')) return false;
+// Canonical positive decimal-string longVersionCode: ^[1-9][0-9]{0,18}$ with a
+// numerical value at most 9223372036854775807. Zero, leading zero, sign,
+// whitespace, decimal point, exponent and overflow are invalid lease values.
+// The lease keeps this value as a string; the grammar is the toolchain
+// protocol's restriction and makes no claim about all Android packages.
+bool toolchain_version(std::string_view value) {
+  if (value.empty() || value.size() > 19 || value.front() < '1' || value.front() > '9') return false;
   if (!std::all_of(value.begin(), value.end(), [](char c) { return c >= '0' && c <= '9'; })) return false;
   return value.size() < 19 || value <= "9223372036854775807";
 }
 bool safe_text(const std::string* value, std::size_t maximum) {
   return value != nullptr && !value->empty() && value->size() <= maximum &&
-         value->find('\0') == std::string::npos;
+         is_valid_utf8(*value) && value->find('\0') == std::string::npos;
+}
+bool control_byte(char raw) {
+  const auto ch = static_cast<unsigned char>(raw);
+  return ch < 0x20U || ch == 0x7fU;
+}
+// projectRoot, outputDir and assetsRoot name absolute canonical directories.
+// Reject relative paths, control bytes, empty/./.. segments and a trailing slash
+// before any filesystem call.
+bool canonical_directory_path(const std::string* value) {
+  if (!safe_text(value, 4096) || value->front() != '/') return false;
+  if (std::any_of(value->begin(), value->end(), control_byte)) return false;
+  if (value->size() == 1) return true;
+  if (value->back() == '/') return false;
+  std::size_t start = 1;
+  while (start < value->size()) {
+    const auto end = value->find('/', start);
+    const auto part = value->substr(start, end == std::string::npos ? end : end - start);
+    if (part.empty() || part == "." || part == "..") return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
+}
+// entry is a canonical relative project file path: at most 240 UTF-8 bytes, no
+// absolute/drive prefix, no colon, backslash, control byte or empty/./..
+// segment. The action opens each component with O_NOFOLLOW afterwards.
+bool entry_path(const std::string* value) {
+  if (!safe_text(value, 240) || value->back() == '/') return false;
+  if (std::any_of(value->begin(), value->end(), [](char raw) {
+        return control_byte(raw) || raw == '\\' || raw == ':';
+      })) return false;
+  std::size_t start = 0;
+  while (start < value->size()) {
+    const auto end = value->find('/', start);
+    const auto part = value->substr(start, end == std::string::npos ? end : end - start);
+    if (part.empty() || part == "." || part == "..") return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
 }
 }  // namespace
 
 RequestParseResult parse_action_request(std::string_view input) {
   RequestParseResult result;
-  auto parsed = parse_json(input, kMaxRequestBytes);
+  auto parsed = parse_json(input, kMaxRequestBytes, JsonNumbers::Any);
   if (!parsed.ok || !closed(parsed.value, {"protocol", "sessionId", "action", "language",
       "projectRoot", "entry", "outputDir", "assetsRoot", "timeoutMs", "stdinPresent",
       "argv", "lease", "options"})) return result;
@@ -52,7 +97,7 @@ RequestParseResult parse_action_request(std::string_view input) {
   const auto* abi = text(*lease, "abi");
   const auto* hash = text(*lease, "manifestSha256");
   if (package == nullptr || *package != "com.azurekiln.qfli.dart.toolchain" ||
-      ver == nullptr || !version(*ver) || abi == nullptr ||
+      ver == nullptr || !toolchain_version(*ver) || abi == nullptr ||
       (*abi != "arm64-v8a" && *abi != "x86_64") || hash == nullptr || !hex(*hash, 64)) return result;
   result.correlated = true;
   result.request.session_id = *session;
@@ -76,8 +121,8 @@ RequestParseResult parse_action_request(std::string_view input) {
   const auto* entry = text(root, "entry");
   const auto* output = text(root, "outputDir");
   const auto* assets = text(root, "assetsRoot");
-  if (!safe_text(project, 4096) || !safe_text(entry, 240) ||
-      !safe_text(output, 4096) || !safe_text(assets, 4096)) return result;
+  if (!canonical_directory_path(project) || !entry_path(entry) ||
+      !canonical_directory_path(output) || !canonical_directory_path(assets)) return result;
   request.project_root = *project;
   request.entry = *entry;
   request.output_dir = *output;
@@ -85,6 +130,10 @@ RequestParseResult parse_action_request(std::string_view input) {
   const auto* timeout = root.get("timeoutMs");
   const auto* present = root.get("stdinPresent");
   const auto* args = root.get("argv");
+  // Lexical JSON number tokens such as 1000.5, 1000.0 and 1e3 parse in
+  // JsonNumbers::Any mode without rounding. Integer-only fields accept only an
+  // int64 value inside their declared range, so those tokens are semantic
+  // bad_request after correlation and never reach the request struct.
   if (timeout == nullptr || timeout->integer() == nullptr || *timeout->integer() < 1000 ||
       *timeout->integer() > 120000 || present == nullptr ||
       !std::holds_alternative<bool>(present->value) || args == nullptr ||

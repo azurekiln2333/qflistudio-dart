@@ -20,6 +20,57 @@ The request parent must be caller-owned mode 0700. The request must be a regular
 caller-owned mode-0600 file with one link, at most 64 KiB. Paths are opened
 component-by-component without following symbolic links.
 
+## Request parsing and correlation
+
+The request parser follows the frozen Android boundary in
+`research/amendment2/design.md` (Next `9e74ae678acf87573700161c38bc83e4aa09334f`).
+
+- Syntax first. The parser accepts legal RFC 8259 JSON number tokens and keeps
+their exact source spelling, with no floating-point conversion, rounding,
+truncation or string coercion. Malformed numbers, `NaN`, `Infinity`, invalid
+UTF-8 and duplicate decoded keys stay syntax failures.
+- Correlation second. The closed envelope, closed lease, exact package name,
+canonical lease ABI and canonical `longVersionCode` must all match before
+`accepted`. Missing or wrong-type protocol/sessionId/lease fields reject
+pre-accept too, including the compiled-ABI match. Those rejections emit no
+stdout, one fixed diagnostic on raw stderr and exit 2.
+- Semantics third. Once correlation succeeds, `accepted` is emitted before any
+side effect. Missing or wrong-type semantic fields, fractional or exponent
+`timeoutMs` tokens (`1000.5`, `1000.0`, `1e3`), out-of-range budgets, path,
+argv and option violations then fail as correlated `bad_request`,
+`unsupported_action` or `unsupported_language`.
+
+An escaped `\u0000` is valid JSON syntax and stays a decoded NUL byte in the
+string. Entry and argv carrying it are semantic `bad_request` after `accepted`.
+A NUL inside a correlation field (protocol, sessionId, lease keys or values)
+fails correlation pre-accept. `toolchain/capabilities.json` canonicalization is
+a separate grammar: its Python parser rejects floats, NUL and invalid Unicode
+for the whole document.
+
+### longVersionCode
+
+Lease versions are canonical positive decimal strings, not numbers and not a
+sign or whitespace form: `^[1-9][0-9]{0,18}$` with numerical value at most
+`9223372036854775807`. Zero, a leading zero, a sign, whitespace, a decimal
+point, an exponent and overflow are invalid lease values. The lease echoes the
+string unchanged. This is the toolchain protocol's own restriction and makes no
+claim about every Android package's version values.
+
+### Paths
+
+`projectRoot`, `outputDir` and `assetsRoot` are absolute canonical directories.
+`entry` is a canonical relative project file: at most 240 UTF-8 bytes, no
+leading slash or drive prefix, no colon, backslash, U+0000..U+001F/U+007F, and
+no empty, `.` or `..` segment. Entry limits apply to both the action request and
+the CLI ENTRY argument.
+
+Directory traversal opens each intermediate component with
+`O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`, which needs search permission rather
+than directory-list permission. Search-only ancestors such as Android `/data`
+and `/data/user` therefore work. The final component keeps its caller-requested
+access mode plus `O_NOFOLLOW`; ownership, mode, link count and type checks run
+on that descriptor.
+
 The ordinary CLI supports only:
 
 - `libqfli_dart_command.so run ENTRY [APP_ARG...]`
@@ -44,6 +95,15 @@ An unsuccessful compile emits no artifact. Existing outputs are never reused.
 Actual Android VM support for this descriptor-bound output remains a hosted
 real-runtime/device gate.
 
+## Native checks
+
+`native/toolchain/tests/contract_test.cpp` runs as `ctest` target
+`qfli_toolchain_contract_test` on a hosted Linux runner. It covers the request
+number modes, escaped-NUL correlation versus semantic split, canonical
+`longVersionCode` bounds, entry byte/component rules, path rejection, UTF-8
+decoding and the raw VM argument builders. Hosted black-box driver cases under
+`test/toolchain/` cover the same boundary through the built executables.
+
 ## Open release blockers
 
 Source validation currently opens project/entry/package-config paths without
@@ -59,10 +119,12 @@ lease throughout. Next coordination and review must establish that guarantee
 before availability. An entry-only `/proc/self/fd` substitution is not a complete
 fix because it changes Dart import-base URIs and does not bind imported files.
 
-The JSON parser retains its strict integer-only default. A separate legal-number
-token mode can recognize fractional/exponent or out-of-range numbers without
-floating-point conversion. Request use of that mode awaits the contract owner's
-scope decision; capability canonicalization continues to reject floats.
+The JSON parser retains its strict integer-only default. The request envelope
+opts into a separate legal-number token mode that recognizes fractional,
+exponent and out-of-range integer tokens without floating-point conversion;
+capability canonicalization continues to reject floats. Semantic integer-only
+fields still require an integer value in range, so those tokens are
+post-accept `bad_request`.
 
 Core integration, actual Android VM execution, Next UID execution, nested PATH,
 API 29+ and 16 KiB-device proofs remain separate external gates. The driver does

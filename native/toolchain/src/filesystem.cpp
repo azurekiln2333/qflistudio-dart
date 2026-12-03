@@ -51,16 +51,22 @@ Fd open_relative(int root, const std::string& path, int flags, mode_t mode) {
     const auto end = path.find('/', start);
     const auto part = path.substr(start, end == std::string::npos ? end : end - start);
     if (end == std::string::npos) {
+      // The final component keeps its caller-requested access and no-follow
+      // flags; ownership, mode and type checks happen on this descriptor.
       return Fd(::openat(directory.get(), part.c_str(), flags | O_NOFOLLOW | O_CLOEXEC, mode));
     }
-    directory.reset(::openat(directory.get(), part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    // Intermediate components are only traversed. O_PATH needs search
+    // (execute) permission, not directory-list permission, so search-only
+    // ancestors such as Android /data and /data/user work without widening
+    // what the adapter can read.
+    directory.reset(::openat(directory.get(), part.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!directory) return Fd{};
     start = end + 1;
   }
 }
 Fd open_directory(const std::string& path, bool private_owned) {
   if (path.empty() || path.front() != '/' || path.size() > 4096) return Fd{};
-  Fd root(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  Fd root(::open("/", O_PATH | O_DIRECTORY | O_CLOEXEC));
   Fd result = path == "/" ? std::move(root) : open_relative(root.get(), path.substr(1), O_RDONLY | O_DIRECTORY);
   struct stat status{};
   if (!result || ::fstat(result.get(), &status) != 0 || !S_ISDIR(status.st_mode)) return Fd{};
@@ -127,7 +133,9 @@ bool sdk_directory(const std::string& root) {
 }
 bool resolve_entry(const std::string& project, const std::string& entry,
                    bool compile, std::string& packages) {
-  if (!relative_path(entry) || entry.size() > 240) return false;
+  // Frozen request entry rule: canonical relative project file, at most 240
+  // UTF-8 bytes and no links. The CLI uses this same rule for its ENTRY token.
+  if (entry.size() > 240 || !relative_path(entry)) return false;
   const auto dot = entry.rfind('.');
   if (dot == std::string::npos || (entry.substr(dot) != ".dart" &&
       (compile || entry.substr(dot) != ".dill"))) return false;
