@@ -286,7 +286,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-36" "build-tools;$TOOLCHAIN_BUILD_TOOLS_VERSION" "ndk;$TOOLCHAIN_NDK_VERSION"
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platforms;android-36" "build-tools;$TOOLCHAIN_BUILD_TOOLS_VERSION" "ndk;$TOOLCHAIN_NDK_VERSION"
           printf 'TOOLCHAIN_NDK=%s/ndk/%s\n' "$ANDROID_SDK_ROOT" "$TOOLCHAIN_NDK_VERSION" >> "$GITHUB_ENV"
           python3 - <<'PY'
           import os
