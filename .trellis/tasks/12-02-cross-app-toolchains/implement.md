@@ -29,3 +29,11 @@ Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve
 - Package/gate/promotion jobs must adopt its closed release records. Existing private receipt drafts are replaced, not published as an alternative contract.
 - After Core S3, implement optional bounded finite stdin and a bounded raw output sink in the portable runtime. Omitted input keeps the existing denial; explicit empty input is EOF. Interpreted descendants receive EOF to prevent input replay. Preserve existing default-denial tests. Owner analysis is recorded in `research/acceptance-review.md`.
 - Host driver tests, real Android Dart SDK tests and actual Next UID/API29+/16KiB evidence remain three separate gates.
+
+## Amendment 2 implementation
+
+- Current Android authority: `research/amendment2/design.md`, Next `9e74ae678acf87573700161c38bc83e4aa09334f`.
+- Pi p2 owns native request token parsing, semantic correlation, canonical int64 lease version checks, search-only directory traversal, native tests and boundary documentation.
+- Pi p5 owns hosted black-box regressions for legal fractional/exponent numbers, semantic missing/wrong-type values, invalid envelopes/leases, UTF-8 entry bounds and search-only ancestors.
+- Root preserves exact contract objects, commits each stable unit and tracks hosted CI. Next owns snapshot collection, budgets, freeze and supervisor cleanup.
+- No Core pin change, candidate publication or availability claim follows from this amendment alone.

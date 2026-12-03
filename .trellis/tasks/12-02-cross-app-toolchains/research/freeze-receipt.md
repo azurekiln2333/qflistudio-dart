@@ -24,3 +24,13 @@ Dart adopts required `stdinPresent`, the explicit no-JSONL fixed diagnostic/exit
 Release section 13.2.1 now has candidate, reusable Next gate and promotion jobs in one run/attempt. Candidate and final contain the same original APK/provenance/checksum bytes. Gate uses test-signed copies and compares payloads. Final promotion must use the adopted closed schema and authenticated direct workflow outputs, not a Dart-specific substitute receipt. Exact green Core, Next harness, action and attestation verifier pins are still pending. Synthetic examples are not evidence.
 
 Root sent exact-SHA ACK to w6D:p1 and forwarded the new authority to p2/p3/p5/p6. Independent native and package preparation continues; publication and availability remain gated.
+
+## Amendment 2 adoption
+
+Accepted 2026-12-03: Next `9e74ae678acf87573700161c38bc83e4aa09334f`. Exact design blob: `e791debc8f9518009ba3b412461cce8ca1244cae`. The files in `research/amendment2/` were copied from immutable Git objects and independently hash-compared. This revision replaces only the Android parser and project-snapshot boundaries. Amendment 1 remains the source for OHOS, capabilities and release records.
+
+Request parsing accepts legal JSON number tokens without rounding or coercion. Trusted correlation precedes semantic rejection. Syntax, duplicate keys, closed envelope and lease failures remain preaccept. Lease versions are canonical positive decimal strings bounded to signed 64-bit maximum. Entries use the explicit 240-byte UTF-8 path rules. Search-only ancestors must work without requiring directory-list permission.
+
+Next owns a complete private snapshot of project input, unsaved content and local dependencies: 33554432 bytes, 4096 regular files, at most 64 path components and 240 UTF-8 bytes per path. Verified SDK/assets have their separate inventory. The snapshot stays fixed until confirmed process and stream cleanup. This does not establish a hostile same-UID sandbox. Dart retains pathname-based import semantics and descriptor-bound compile output.
+
+Core S3, the actual Next UID harness and preserved-binary acquisition remain open dependencies. This contract commit is not a green implementation pin or runtime/release evidence.

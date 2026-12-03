@@ -1,9 +1,10 @@
-{"file":".trellis/spec/backend/dart-native-runtime.md","reason":"Reuse SDK identity and real run/Kernel semantics"}
-{"file":".trellis/spec/backend/error-handling.md","reason":"Preserve real failures and cleanup"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Runtime proof and ownership boundaries; all checks hosted"}
-{"file":".trellis/spec/backend/release-artifacts.md","reason":"Packaging identity and signing evidence"}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"One wire owner and explicit boundary validation"}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Reuse staging and avoid duplicate policy"}
-{"file":".trellis/tasks/12-02-cross-app-toolchains/research/freeze-receipt.md","reason":"Exact source authority and outstanding gates"}
-{"reason":"Current immutable amendment1 authority; read full relevant sections directly","file":".trellis/tasks/12-02-cross-app-toolchains/research/amendment1/design.md"}
-{"reason":"Adopted closed candidate gate promotion evidence and direct outputs","file":".trellis/tasks/12-02-cross-app-toolchains/research/amendment1/release-gate/next-gate-contract-draft.md"}
+{"file": ".trellis/spec/backend/dart-native-runtime.md", "reason": "Reuse SDK identity and real run/Kernel semantics"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Preserve real failures and cleanup"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Runtime proof and ownership boundaries; all checks hosted"}
+{"file": ".trellis/spec/backend/release-artifacts.md", "reason": "Packaging identity and signing evidence"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "One wire owner and explicit boundary validation"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse staging and avoid duplicate policy"}
+{"file": ".trellis/tasks/12-02-cross-app-toolchains/research/freeze-receipt.md", "reason": "Exact source authority and outstanding gates"}
+{"reason": "Amendment1 remains authoritative for unchanged OHOS, capability and release boundaries", "file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment1/design.md"}
+{"reason": "Adopted closed candidate gate promotion evidence and direct outputs", "file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment1/release-gate/next-gate-contract-draft.md"}
+{"file": ".trellis/tasks/12-02-cross-app-toolchains/research/amendment2/design.md", "reason": "Current frozen Android parser and project snapshot authority at Next9e74ae6"}
