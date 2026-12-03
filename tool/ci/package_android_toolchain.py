@@ -651,10 +651,12 @@ class ElfReader:
             load["flags"] & self.PF_X and load["vaddr"] <= entry < load["vaddr"] + load["filesz"]
             for load in loads
         )
+        # Android's loader accepts executable ET_DYN images without DF_1_PIE.
+        # The pinned SDK uses DT_FLAGS_1=NOW only; validate executable structure
+        # instead of requiring that optional marker. A marker alone is never proof.
         is_pie = (
             elf_type == self.ET_DYN and entry != 0 and executable_entry
             and interpreter == "/system/bin/linker64"
-            and bool(flags.get(self.DT_FLAGS_1, 0) & self.DF_1_PIE)
         )
         if interpreter is not None and not is_pie:
             fail(f"ELF interpreter is present without a valid Android PIE entry: {self.path}")

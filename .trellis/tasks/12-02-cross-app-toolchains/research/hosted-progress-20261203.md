@@ -67,6 +67,51 @@ The final universal APK and emulator steps did not run. The new shell helper
 therefore has no runtime pass. This failure does not invalidate the successful
 host regression or establish either ABI's complete extension acceptance.
 
+## Exact source 620adde: executable metadata
+
+Source `620adde09806ed6d318ebfb9c030bb7d82245685`, app run `47078870199`,
+attempt 1, extension job `144159093824` exposed all six original SDK
+executable headers before package inspection. Each is ET_DYN, requests
+`/system/bin/linker64`, has its nonzero entry at the start of a file-backed
+executable PT_LOAD, and has PT_LOAD alignment `0x10000`. Each dynamic table
+has `DT_FLAGS_1=NOW` without `DF_1_PIE`.
+
+| ABI | Original SDK path | Entry and executable LOAD start |
+| --- | --- | --- |
+| arm64-v8a | bin/dart | 0x199840 |
+| arm64-v8a | bin/dartvm | 0x23959c0 |
+| arm64-v8a | bin/dartaotruntime | 0x26e000 |
+| x86_64 | bin/dart | 0x185cc0 |
+| x86_64 | bin/dartvm | 0x2373180 |
+| x86_64 | bin/dartaotruntime | 0x25a100 |
+
+The mandatory DF_1_PIE predicate was therefore the false-negative classifier.
+Primary Android 10 Bionic source at commit
+`290c0cb5044b643e5d6cbcb1a5b275541ca3a89e` (`android-10.0.0_r1`) confirms:
+`linker/linker_main.cpp:387-400` rejects main executables whose type is not
+ET_DYN, while `linker/linker.cpp:3709-3717` records DT_FLAGS_1 without requiring
+DF_1_PIE. Frozen amendment-3 design lines 94-97 require actual executable
+entry and Android interpreter/PIE properties, not that optional marker.
+
+The classifier correction retains ET_DYN, nonzero file-backed PF_X entry,
+the exact Android interpreter, ABI, PT_LOAD alignment, dependency closure,
+text-relocation and RPATH/RUNPATH rejection. Inconsistent executable claims
+still fail. No locked SDK bytes or public capability are changed. Synthetic
+tests cover both ABIs with the tag absent or NOW-only, alongside malformed
+entry/interpreter/type rejections. Pi p6's source review found no blocker.
+
+The same app run's x86_64 product job `144157211790` failed dependency
+resolution because Maven returned HTTP 429. The host, Windows, Linux and
+ARM64 product jobs passed. Apple run `47078870211` failed to allocate a hosted
+runner for iOS job `144157210566` (no runner or steps); both macOS jobs passed.
+These infrastructure failures do not change dependency pins or source policy.
+
+Independent layout fix `0d777702db9916c542c83685f2ab619cd36f115b` requires
+`dart-sdk/bin/dart` in each selected ABI as either inventoried data or a
+validated native link. Exact link identity, native byte inventory, archive
+coverage and file/link collision checks remain enforced. Its tests include
+mixed ABI representations, a missing launcher, invalid targets and collisions.
+
 ## Source reviews and remaining gates
 
 Pi p3 reviewed the helper's final-APK/native/archive/file/link materialization

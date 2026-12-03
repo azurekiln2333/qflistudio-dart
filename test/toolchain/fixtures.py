@@ -26,6 +26,7 @@ DT_RPATH = 15
 DT_RUNPATH = 29
 DT_FLAGS_1 = 0x6FFFFFFB
 DT_TEXTREL = 22
+DF_1_NOW = 0x1
 DF_1_PIE = 0x08000000
 
 
@@ -40,6 +41,8 @@ def synthetic_elf(
     textrel: bool = False,
     load_alignment: int = 16384,
     interpreter: str = "/system/bin/linker64",
+    pie_flags_1: int | None = DF_1_PIE,
+    elf_type: int = 3,
 ) -> bytes:
     """Build a minimal ELF64 image accepted by the package inspector.
 
@@ -82,8 +85,8 @@ def synthetic_elf(
         tags.append((DT_SONAME, soname_offset))
     if search_offset is not None and search_tag is not None:
         tags.append((search_tag, search_offset))
-    if kind == "pie":
-        tags.append((DT_FLAGS_1, DF_1_PIE))
+    if kind == "pie" and pie_flags_1 is not None:
+        tags.append((DT_FLAGS_1, pie_flags_1))
     if textrel:
         tags.append((DT_TEXTREL, 0))
     tags.append((DT_NULL, 0))
@@ -103,7 +106,7 @@ def synthetic_elf(
     elf_header = struct.pack(
         "<16sHHIQQQIHHHHHH",
         ident,
-        3,
+        elf_type,
         machine,
         1,
         entry,

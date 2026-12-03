@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tool" / "ci"))
 import package_android_toolchain as package  # noqa: E402
 
-from fixtures import (make_package_fixture, make_sdk_tar, sha256, synthetic_elf,
+from fixtures import (DF_1_NOW, make_package_fixture, make_sdk_tar, sha256, synthetic_elf,
                       write_apk_fixture, write_zip)  # noqa: E402
 
 
@@ -244,11 +244,24 @@ class ElfBoundaryTests(unittest.TestCase):
         self.assertEqual(info["interpreter"], "/system/bin/linker64")
         self.assertEqual(info["needed"], ["libc.so"])
 
+    def test_synthetic_pie_without_df_1_pie_marker_is_valid_for_both_abis(self) -> None:
+        for abi in ("arm64-v8a", "x86_64"):
+            for flags_1 in (None, DF_1_NOW):
+                with self.subTest(abi=abi, flags_1=flags_1):
+                    info = self._inspect(
+                        synthetic_elf(abi, kind="pie", pie_flags_1=flags_1), abi=abi)
+                    self.assertEqual(info["kind"], "pie")
+                    self.assertEqual(info["interpreter"], "/system/bin/linker64")
+                    self.assertNotEqual(info["entry"], 0)
+
     def test_elf_rejects_wrong_abi_and_entry_beyond_file_backed_executable_segment(self) -> None:
         with self.assertRaises(package.PackageError):
             self._inspect(synthetic_elf("x86_64", kind="pie"), abi="arm64-v8a")
         with self.assertRaises(package.PackageError):
             self._inspect(synthetic_elf("x86_64", kind="pie", entry_outside_file_bytes=True))
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie", entry_outside_file_bytes=True,
+                                        pie_flags_1=DF_1_NOW))
 
     def test_elf_rejects_textrel_and_unapproved_runpath(self) -> None:
         with self.assertRaises(package.PackageError):
@@ -262,6 +275,13 @@ class ElfBoundaryTests(unittest.TestCase):
             self._inspect(synthetic_elf("x86_64", kind="pie", load_alignment=4096))
         with self.assertRaises(package.PackageError):
             self._inspect(synthetic_elf("x86_64", kind="pie", interpreter="/lib64/ld-linux.so.2"))
+        with self.assertRaises(package.PackageError):
+            self._inspect(synthetic_elf("x86_64", kind="pie", interpreter="/lib64/ld-linux.so.2",
+                                        pie_flags_1=DF_1_NOW))
+        for elf_type in (1, 2):
+            with self.subTest(elf_type=elf_type), self.assertRaises(package.PackageError):
+                self._inspect(synthetic_elf("x86_64", kind="pie", elf_type=elf_type,
+                                            pie_flags_1=DF_1_NOW))
 
 
 class SdkInventoryTests(unittest.TestCase):
