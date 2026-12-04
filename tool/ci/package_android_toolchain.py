@@ -26,6 +26,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Iterable
 import xml.etree.ElementTree as ET
 
+from android_binary_manifest import (
+    BinaryElement, BinaryXmlError, MAX_BINARY_XML_BYTES, TYPE_INT_BOOLEAN,
+    TYPE_INT_DEC, TYPE_INT_HEX, TYPE_STRING, parse_binary_xml,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "native/dart-sdk/android/packages.lock.json"
 CAPABILITY_PATH = ROOT / "toolchain/capabilities.json"
@@ -1245,12 +1250,87 @@ def command_output(command: list[str]) -> str:
     return completed.stdout
 
 
-def decode_apk_manifest(apk: Path, apkanalyzer: Path) -> ET.Element:
-    printed = command_output([str(apkanalyzer), "manifest", "print", str(apk)])
+def compiled_manifest_element(node: BinaryElement) -> ET.Element:
+    # Android reads compiled types/resource IDs, not the printer's raw spelling.
+    known_attributes = {
+        "name": (0x01010003, (TYPE_STRING,)),
+        "value": (0x01010024, (TYPE_STRING,)),
+        "resource": (0x01010025, ()),
+        "hasCode": (0x0101000C, (TYPE_INT_BOOLEAN,)),
+        "versionCode": (0x0101021B, (TYPE_INT_DEC, TYPE_INT_HEX)),
+        "versionName": (0x0101021C, (TYPE_STRING,)),
+        "extractNativeLibs": (0x010104EA, (TYPE_INT_BOOLEAN,)),
+        "versionCodeMajor": (0x01010576, (TYPE_INT_DEC, TYPE_INT_HEX)),
+    }
+    known_ids = {record[0]: name for name, record in known_attributes.items()}
+    tag = f"{{{node.namespace}}}{node.name}" if node.namespace else node.name
+    element = ET.Element(tag)
+    previous_resource_id = 0
+    for attribute in node.attributes:
+        # Android's typed attribute lookup scans resource IDs only forwards.
+        if attribute.resource_id is not None:
+            if attribute.resource_id <= previous_resource_id:
+                fail("Compiled manifest resource IDs are not in increasing order")
+            previous_resource_id = attribute.resource_id
+        if attribute.namespace not in (None, ANDROID_NS):
+            fail("Compiled manifest attribute uses an unexpected namespace")
+        if attribute.resource_id in known_ids and (
+                attribute.namespace != ANDROID_NS or
+                attribute.name != known_ids[attribute.resource_id]):
+            fail("Compiled Android attribute resource ID differs from its name/namespace")
+        if attribute.namespace == ANDROID_NS:
+            if attribute.resource_id is None:
+                fail("Compiled Android attribute has no framework resource ID")
+            if attribute.name in known_attributes:
+                resource_id, value_types = known_attributes[attribute.name]
+                if attribute.resource_id != resource_id:
+                    fail(f"Compiled Android attribute resource ID differs: {attribute.name}")
+                if attribute.value_type not in value_types:
+                    fail(f"Compiled Android attribute type differs: {attribute.name}")
+        elif attribute.resource_id is not None:
+            fail("Compiled unnamespaced attribute has a resource ID")
+        if node.namespace is None and node.name == "manifest" and attribute.name == "package":
+            if attribute.namespace is not None or attribute.value_type != TYPE_STRING:
+                fail("Compiled package identity must be an unnamespaced literal string")
+            # XmlBlock.getAttributeValue prefers rawValue when it is present.
+            if attribute.raw_value is None or attribute.raw_value != attribute.value:
+                fail("Compiled package identity differs from its raw string")
+        if attribute.value_type == TYPE_STRING:
+            value = attribute.value
+        elif attribute.value_type == TYPE_INT_BOOLEAN:
+            value = "true" if attribute.value else "false"
+        elif attribute.value_type in (TYPE_INT_DEC, TYPE_INT_HEX):
+            value = str(attribute.value)
+        else:
+            fail("Compiled manifest contains a nonliteral attribute value")
+        key = (f"{{{attribute.namespace}}}{attribute.name}"
+               if attribute.namespace else attribute.name)
+        element.set(key, value)
+    for child in node.children:
+        element.append(compiled_manifest_element(child))
+    return element
+
+
+def decode_apk_manifest(apk: Path, _apkanalyzer: Path) -> ET.Element:
+    # The CLI path remains a diagnostic input; no display text supplies evidence.
     try:
-        return ET.fromstring(printed)
-    except ET.ParseError as error:
-        fail(f"apkanalyzer did not return a parseable merged manifest: {error}")
+        with zipfile.ZipFile(apk, "r") as archive:
+            manifests = [info for info in archive.infolist()
+                         if info.filename == "AndroidManifest.xml"]
+            if len(manifests) != 1:
+                fail("Final APK must contain exactly one compiled Android manifest")
+            info = manifests[0]
+            if (info.flag_bits & 1 or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+                    or not 8 <= info.file_size <= MAX_BINARY_XML_BYTES):
+                fail("Compiled Android manifest is encrypted, nonregular or oversized")
+            validate_zip_local_header(archive.fp, info)
+            with archive.open(info, "r") as source:
+                data = source.read(MAX_BINARY_XML_BYTES + 1)
+            if len(data) != info.file_size:
+                fail("Compiled Android manifest length differs from its ZIP inventory")
+        return compiled_manifest_element(parse_binary_xml(data))
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, BinaryXmlError) as error:
+        fail(f"Cannot decode the final APK binary manifest: {error}")
 
 
 def check_compiled_manifest(apk: Path, prepared: dict[str, Any],
@@ -1260,6 +1340,8 @@ def check_compiled_manifest(apk: Path, prepared: dict[str, Any],
         fail("Final APK applicationId differs from the standalone extension identity")
     if root.attrib.get(f"{{{ANDROID_NS}}}versionCode") != prepared["longVersionCode"]:
         fail("Final APK longVersionCode differs from prepared provenance")
+    if root.attrib.get(f"{{{ANDROID_NS}}}versionCodeMajor", "0") != "0":
+        fail("Standalone extension requires versionCodeMajor to be absent or zero")
     if root.attrib.get(f"{{{ANDROID_NS}}}versionName") != prepared["toolchainVersion"]:
         fail("Final APK versionName differs from prepared provenance")
     children = list(root)
@@ -1281,6 +1363,8 @@ def check_compiled_manifest(apk: Path, prepared: dict[str, Any],
     for child in list(application):
         if child.tag != "meta-data":
             fail(f"Unexpected application child in standalone module: {child.tag}")
+        if set(child.attrib) != {f"{{{ANDROID_NS}}}name", f"{{{ANDROID_NS}}}value"}:
+            fail("Toolchain metadata requires exactly literal android:name and android:value")
         name = child.attrib.get(f"{{{ANDROID_NS}}}name", "")
         if not name.startswith(METADATA_PREFIX):
             fail(f"Standalone module contains non-toolchain metadata: {name}")

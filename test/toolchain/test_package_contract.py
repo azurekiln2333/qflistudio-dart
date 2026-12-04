@@ -46,6 +46,24 @@ def query_action() -> dict[str, object]:
     }
 
 
+def sync_fixture_manifest(fixture: dict[str, object]) -> None:
+    """Update every canonical manifest representation after a test mutation."""
+    raw = package.canonical_json(fixture["manifest"])
+    fixture["manifestBytes"] = raw
+    fixture["prepared"]["manifestSha256"] = sha256(raw)
+    (fixture["preparedDir"] / "assets/qfli-toolchain/manifest.json").write_bytes(raw)
+
+
+def rename_fixture_archives(fixture: dict[str, object], names: dict[str, object]) -> None:
+    """Change only opaque IDs and exact references, never their paths or bytes."""
+    assets = fixture["manifest"]["assets"]
+    for archive in assets["archives"]:
+        archive["id"] = names[archive["abi"]]
+    for record in assets["files"]:
+        record["source"]["archive"] = names[record["abi"]]
+    sync_fixture_manifest(fixture)
+
+
 class StrictJsonAndCapabilityTests(unittest.TestCase):
     def test_canonical_json_recursively_sorts_keys_and_keeps_array_order(self) -> None:
         value = {"z": [{"b": 2, "a": "é"}], "a": [3, 1]}
@@ -168,6 +186,232 @@ class StrictJsonAndCapabilityTests(unittest.TestCase):
         for value in (unknown_field, unknown_enum, duplicate_action, duplicate_values):
             with self.subTest(value=value), self.assertRaises(package.PackageError):
                 package.validate_capabilities(value)
+
+
+class OpaqueEngineTokenTests(unittest.TestCase):
+    """Amendment 4 A45 at the action boundary, then the fixed Dart profile."""
+
+    def parse_action(self, wire_token: bytes) -> dict[str, object]:
+        raw = package.canonical_json(query_action()).replace(
+            b'"engine":"sqlite"', b'"engine":' + wire_token)
+        return package.parse_json(raw, "A45 action")
+
+    def test_all_94_visible_ascii_characters_are_lexically_valid_engines(self) -> None:
+        for codepoint in range(0x21, 0x7F):
+            with self.subTest(codepoint=codepoint):
+                descriptor = query_action()
+                descriptor["engine"] = chr(codepoint)
+                actual = package.validate_action(descriptor, ["dart"], "query")
+                self.assertEqual(actual["engine"], chr(codepoint))
+
+    def test_decoded_engine_identity_and_canonical_spelling(self) -> None:
+        for expected, spellings in (
+            ("!", (b'"!"', b'"\\u0021"')),
+            ("/", (b'"/"', b'"\\/"', b'"\\u002f"')),
+            ("!" * 64, (b'"' + b"!" * 64 + b'"', b'"' + b"\\u0021" * 64 + b'"')),
+            ('"' * 64, (b'"' + b'\\"' * 64 + b'"', b'"' + b"\\u0022" * 64 + b'"')),
+            ("\\" * 64, (b'"' + b"\\\\" * 64 + b'"', b'"' + b"\\u005c" * 64 + b'"')),
+        ):
+            canonical = []
+            for spelling in spellings:
+                with self.subTest(expected=expected, spelling=spelling):
+                    action = package.validate_action(self.parse_action(spelling), ["dart"], "query")
+                    self.assertEqual(action["engine"], expected)
+                    canonical.append(package.canonical_json(action))
+            self.assertTrue(all(item == canonical[0] for item in canonical))
+            expected_action = query_action()
+            expected_action["engine"] = expected
+            self.assertEqual(canonical[0], package.canonical_json(expected_action))
+
+    def test_engine_rejects_invalid_decoded_tokens_and_types(self) -> None:
+        invalid = ["", " ", " a", "a ", "a b", "a\n", "\x7f", "\x80", "é", "中",
+                   "!" * 65, '"' * 65, "\\" * 65, None, 1, 1.5, True, [], {}]
+        invalid.extend(chr(value) for value in range(0x20))
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(package.PackageError):
+                action = query_action()
+                action["engine"] = value
+                package.validate_action(action, ["dart"], "query")
+        for wire_token in (b'"' + b"\\u0021" * 65 + b'"', b'"valid\\n"', b'"\\u0000"'):
+            with self.subTest(wire_token=wire_token), self.assertRaises(package.PackageError):
+                package.validate_action(self.parse_action(wire_token), ["dart"], "query")
+
+    def test_engine_case_and_percent_spellings_remain_distinct(self) -> None:
+        for left, right in (("A", "a"), ("/", "%2F")):
+            with self.subTest(left=left, right=right):
+                canonical = []
+                for engine in (left, right):
+                    action = query_action()
+                    action["engine"] = engine
+                    actual = package.validate_action(action, ["dart"], "query")
+                    self.assertEqual(actual["engine"], engine)
+                    canonical.append(package.canonical_json(actual))
+                self.assertNotEqual(*canonical)
+
+    def test_complete_dart_profiles_keep_their_fixed_advertised_engines(self) -> None:
+        self.assertEqual(package.validate_capabilities(CAPABILITIES), CAPABILITIES)
+        for platform, index in (("android", 0), ("android", 1), ("ohos", 0)):
+            for engine in ("!", "../x", "DART-3.13.5", "portable-Dart", "/", "%2F"):
+                with self.subTest(platform=platform, index=index, engine=engine):
+                    capabilities = json.loads(json.dumps(CAPABILITIES))
+                    action = capabilities["platforms"][platform]["actions"][index]
+                    action["engine"] = engine
+                    self.assertEqual(package.validate_action(action, ["dart"], "action")["engine"], engine)
+                    with self.assertRaisesRegex(package.PackageError, "Dart capabilities differ"):
+                        package.validate_capabilities(capabilities)
+
+    def test_token_rule_does_not_widen_other_action_fields(self) -> None:
+        for field, value in (("future", True), ("inputs", ["../x"]),
+                             ("commands", ["../x"]), ("mode", "../x")):
+            with self.subTest(field=field), self.assertRaises(package.PackageError):
+                action = query_action()
+                action["engine"] = "../x"
+                action[field] = value
+                package.validate_action(action, ["dart"], "query")
+
+
+class OpaqueArchiveIdentityTests(unittest.TestCase):
+    """A45 through the full two-ABI installed manifest and final APK payload."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="qfli-opaque-archive-")
+        self.root = Path(self.temp.name)
+        self.fixture = make_package_fixture(self.root, package, CAPABILITIES)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def validate_manifest(self) -> dict[str, object]:
+        raw = self.fixture["manifestBytes"]
+        self.assertEqual(raw, package.canonical_json(self.fixture["manifest"]))
+        self.assertEqual(self.fixture["prepared"]["manifestSha256"], sha256(raw))
+        return package.validate_installed_manifest(
+            package.parse_json(raw, "A45 manifest"), self.fixture["prepared"], self.fixture["preparedDir"])
+
+    def check_apk(self) -> dict[str, object]:
+        apk = self.root / "opaque-ids.apk"
+        write_apk_fixture(apk, self.fixture)
+        return package.check_apk_payload(apk, self.fixture["preparedDir"], self.fixture["prepared"])
+
+    def test_all_94_visible_ascii_archive_ids_resolve_exact_references(self) -> None:
+        original_paths = [item["assetPath"] for item in self.fixture["manifest"]["assets"]["archives"]]
+        for codepoint in range(0x21, 0x7F):
+            with self.subTest(codepoint=codepoint):
+                rename_fixture_archives(self.fixture, {"arm64-v8a": chr(codepoint), "x86_64": "other"})
+                manifest = self.validate_manifest()
+                self.assertEqual(manifest["assets"]["archives"][0]["id"], chr(codepoint))
+                self.assertEqual([item["assetPath"] for item in manifest["assets"]["archives"]], original_paths)
+
+    def test_punctuation_and_64_character_ids_pass_complete_apk_checks(self) -> None:
+        original_payload = self.check_apk()
+        for value in ("../x", "/", "\\", '"', ":", "!" * 64, '"' * 64, "\\" * 64):
+            with self.subTest(value=value):
+                rename_fixture_archives(self.fixture, {"arm64-v8a": "other", "x86_64": value})
+                manifest = self.validate_manifest()
+                self.assertEqual(manifest["assets"]["archives"][1]["id"], value)
+                report = self.check_apk()
+                for key in ("abis", "nativeFiles", "assetFiles"):
+                    self.assertEqual(report[key], original_payload[key])
+
+    def test_escaped_id_and_reference_spellings_have_identical_canonical_identity(self) -> None:
+        for identity, spellings in (
+            ("!", (b'"!"', b'"\\u0021"')),
+            ("/", (b'"/"', b'"\\/"', b'"\\u002f"')),
+            ("!" * 64, (b'"' + b"!" * 64 + b'"', b'"' + b"\\u0021" * 64 + b'"')),
+        ):
+            canonical = []
+            rename_fixture_archives(self.fixture, {"arm64-v8a": "token-placeholder", "x86_64": "other"})
+            source = self.fixture["manifestBytes"]
+            for spelling in spellings:
+                with self.subTest(identity=identity, spelling=spelling):
+                    raw = source.replace(b'"id":"token-placeholder"', b'"id":' + spelling)
+                    raw = raw.replace(b'"archive":"token-placeholder"', b'"archive":' + spelling)
+                    self.fixture["manifest"] = package.parse_json(raw, "A45 escaped manifest")
+                    sync_fixture_manifest(self.fixture)
+                    manifest = self.validate_manifest()
+                    self.assertEqual(manifest["assets"]["archives"][0]["id"], identity)
+                    canonical.append(self.fixture["manifestBytes"])
+            self.assertTrue(all(item == canonical[0] for item in canonical))
+
+    def test_invalid_ids_and_refs_reject_the_complete_manifest(self) -> None:
+        invalid = ["", " ", " a", "a ", "a b", "a\n", "\x7f", "\x80", "é", "中",
+                   "!" * 65, '"' * 65, "\\" * 65, None, 1, 1.5, True, [], {}]
+        invalid.extend(chr(value) for value in range(0x20))
+        for value in invalid:
+            for target in ("id", "reference"):
+                with self.subTest(value=value, target=target):
+                    rename_fixture_archives(self.fixture, {"arm64-v8a": "left", "x86_64": "right"})
+                    manifest = self.fixture["manifest"]
+                    if target == "id":
+                        manifest["assets"]["archives"][0]["id"] = value
+                    else:
+                        manifest["assets"]["files"][0]["source"]["archive"] = value
+                    with self.assertRaises(package.PackageError):
+                        package.validate_installed_manifest(
+                            manifest, self.fixture["prepared"], self.fixture["preparedDir"])
+        rename_fixture_archives(self.fixture, {"arm64-v8a": "token-placeholder", "x86_64": "other"})
+        raw = self.fixture["manifestBytes"].replace(
+            b'"id":"token-placeholder"', b'"id":"' + b"\\u0021" * 65 + b'"')
+        with self.assertRaises(package.PackageError):
+            package.validate_installed_manifest(package.parse_json(raw, "A45 long escaped ID"),
+                                               self.fixture["prepared"], self.fixture["preparedDir"])
+
+    def test_case_and_percent_spelling_are_distinct_valid_archive_identities(self) -> None:
+        for left, right in (("A", "a"), ("/", "%2F")):
+            with self.subTest(left=left, right=right):
+                rename_fixture_archives(self.fixture, {"arm64-v8a": left, "x86_64": right})
+                self.validate_manifest()
+                self.assertEqual(self.check_apk()["abis"], ["arm64-v8a", "x86_64"])
+
+    def test_missing_wrongcase_percent_decoded_and_cross_abi_refs_are_rejected(self) -> None:
+        for left, right, reference in (("A", "B", "missing"), ("A", "B", "a"),
+                                       ("/", "%2F", "%2f"), ("/", "%2F", "%2F"),
+                                       ("A", "a", "a")):
+            with self.subTest(left=left, right=right, reference=reference):
+                rename_fixture_archives(self.fixture, {"arm64-v8a": left, "x86_64": right})
+                self.fixture["manifest"]["assets"]["files"][0]["source"]["archive"] = reference
+                sync_fixture_manifest(self.fixture)
+                with self.assertRaisesRegex(package.PackageError, "does not resolve to its declared ABI archive"):
+                    self.validate_manifest()
+
+    def test_duplicate_decoded_ids_reject_alternate_json_escape_spellings(self) -> None:
+        for token, spelling in (("!", b'"\\u0021"'), ("/", b'"\\/"')):
+            with self.subTest(token=token):
+                rename_fixture_archives(self.fixture, {"arm64-v8a": token, "x86_64": token})
+                raw = self.fixture["manifestBytes"].replace(
+                    b'"id":' + package.canonical_json(token), b'"id":' + spelling, 1)
+                parsed = package.parse_json(raw, "A45 duplicate decoded IDs")
+                self.assertEqual(parsed["assets"]["archives"][0]["id"], parsed["assets"]["archives"][1]["id"])
+                with self.assertRaisesRegex(package.PackageError, "must be globally unique"):
+                    package.validate_installed_manifest(parsed, self.fixture["prepared"], self.fixture["preparedDir"])
+
+    def test_opaque_id_does_not_relax_asset_entry_or_destination_paths(self) -> None:
+        rename_fixture_archives(self.fixture, {"arm64-v8a": "../x", "x86_64": "\\"})
+        self.validate_manifest()
+        for path in ("../x", "/", "\\", ":", "dart-sdk/../x"):
+            for target in ("assetPath", "entry", "destination"):
+                with self.subTest(path=path, target=target):
+                    manifest = json.loads(json.dumps(self.fixture["manifest"]))
+                    if target == "assetPath":
+                        manifest["assets"]["archives"][0]["assetPath"] = path
+                    elif target == "entry":
+                        manifest["assets"]["files"][0]["source"]["entry"] = path
+                    else:
+                        manifest["assets"]["files"][0]["path"] = path
+                    with self.assertRaises(package.PackageError):
+                        package.validate_installed_manifest(manifest, self.fixture["prepared"], self.fixture["preparedDir"])
+
+    def test_opaque_id_does_not_widen_closed_archive_or_version_fields(self) -> None:
+        rename_fixture_archives(self.fixture, {"arm64-v8a": "../x", "x86_64": ":"})
+        for mutation in ("unknown-key", "version"):
+            with self.subTest(mutation=mutation):
+                manifest = json.loads(json.dumps(self.fixture["manifest"]))
+                if mutation == "unknown-key":
+                    manifest["assets"]["archives"][0]["future"] = True
+                else:
+                    manifest["assets"]["version"] = "../x"
+                with self.assertRaises(package.PackageError):
+                    package.validate_installed_manifest(manifest, self.fixture["prepared"], self.fixture["preparedDir"])
 
 
 class PathAndZipBoundaryTests(unittest.TestCase):
@@ -768,7 +1012,7 @@ class StrictMetadataTests(unittest.TestCase):
         )
 
     def check_xml(self, xml: str) -> dict[str, str]:
-        with mock.patch.object(package, "command_output", return_value=xml):
+        with mock.patch.object(package, "decode_apk_manifest", return_value=package.ET.fromstring(xml)):
             return package.check_compiled_manifest(self.apk, self.prepared, self.apkanalyzer)
 
     def test_exact_package_identity_and_complete_metadata_are_required(self) -> None:
