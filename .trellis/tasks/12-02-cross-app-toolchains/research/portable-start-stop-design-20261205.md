@@ -1,12 +1,21 @@
 # Portable Dart synchronous start handle and stop receipt
 
-Date: 2026-12-05. Status: independently reviewed design; implementation assigned.
+Date: 2026-12-05. Status: implementation source reviewed; hosted checks pending.
 
 The review accepted the single-controller design after adding the explicit
 no-mainDone termination branch and its real Isolate.exit regression. Root
 assigned only lib/portable_dart_runtime.dart and the focused new
-test/portable_dart_controlled_runtime_test.dart. Implementation and exact-head
-hosted validation are still pending. This record is not a runtime receipt.
+test/portable_dart_controlled_runtime_test.dart. Both files now implement the
+reviewed design and passed an independent source review. Exact-head hosted
+validation is still pending. This record is not a runtime receipt.
+
+The implemented public surface omits receiverCapture until the bounded-output
+unit supplies it. The legacy Future API and controlled API share one private
+controller. Tests use narrow zone-scoped acquisition operations with real IO
+and the existing supervisor as production defaults. The reviewed file hashes
+are runtime `289b80a60c8c27aa8434a104fb6c080d6b3b6047a9c86c7799322a6499c900b0`
+and test `fbb4711ee0d8ea8b1f9dc5adc2c27559bf8b5247dac0ba00170419c9d35ea2c7`.
+The input snapshot validation and execution-worker suffix remain unchanged.
 
 ## Decision and change boundary
 

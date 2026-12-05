@@ -76,3 +76,21 @@ Android x64 job `145681818879` failed resolving Kotlin 2.0.21 with a Maven
 Central HTTP 429. Linux failed the unsendable-input test above. The application
 workflow is not green. The extension success remains component evidence;
 it does not satisfy actual Next UID, signer, page-size or promotion gates.
+
+## Sendable-policy correction verified
+
+Implementation commit `d17cdba6fedc4ddfce764c18a926d39e47d4a7e2` replaces
+the live policy in descendant messages with a sendable configuration. At exact
+source `f1d90512a82b6d31c99a1af64ab459d14a882893`, application `47527926467`
+attempt 1, Linux job `145698614421` passed. The analyzer reported no issues.
+Both descendant/grandchild EOF and omitted-input denial tests passed at
+14:03:09 UTC. The complete suite reported 241 passed and three skipped at
+14:03:39 UTC. This verifies the finite-input correction on the hosted Linux
+runtime; it does not validate the later lifecycle controller.
+
+The same attempt passed all four application platform jobs, host boundaries
+and the Core capability producer. Universal extension job `145698788046`
+failed Maven Central dependency resolution with HTTP 429, including JDOM,
+protobuf and jsr305 POMs, at 14:04:22 UTC. Root requested a whole-workflow
+rerun, now attempt 2, so the capability producer and package consumer share
+the new attempt. No previous-attempt artifact fallback was added.
