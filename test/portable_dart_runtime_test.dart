@@ -310,6 +310,31 @@ Future<void> main() async {
     expect(result.output, ['-1|-1|0', '-1', 'root only', '-1']);
   });
 
+  test('descendants and grandchildren keep omitted input denied', () async {
+    final result = await collect(
+      await start(r'''
+import 'dart:io';
+import 'dart:isolate';
+bool inputDenied() {
+  try { stdin.readByteSync(); return false; }
+  catch (error) {
+    return error.toString().contains('Standard input is unavailable in offline execution.');
+  }
+}
+Future<void> main() async {
+  print(await Isolate.run(inputDenied));
+  print(await Isolate.run(() async {
+    return await Isolate.run(inputDenied);
+  }));
+  print(inputDenied());
+}
+'''),
+    );
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+    expect(result.output, ['true', 'true', 'true']);
+  });
+
   test('parser and runtime errors cannot become a clean run', () async {
     for (final (source, expectedCode) in [
       ('void main( {', 127),

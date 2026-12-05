@@ -53,8 +53,26 @@ before the unchanged output assertion. It preserves the program, expected
 output and production code. The next hosted run must expose the runtime cause
 before a production correction is selected.
 
-The same application's Core producer `145665306850` and host boundaries
+At source `7e09a7310dbac9db79ae044635554b96736c3321`, application
+`47522521803` attempt 1, Linux job `145681819083`, the follow-up log exposed
+the cause at `2026-12-05T13:03:39.3609773Z`:
+`_RunStdin` was an unsendable object in the descendant `_Request` message
+(`_stdin -> OfflineHostPolicy -> hostPolicy -> _SpawnRequest`). The failure
+occurred before the child ran, so the output list was empty. The correction
+keeps only absolute roots, the output port and null-or-const-empty stdin mode
+in the sendable request record, then reconstructs `OfflineHostPolicy` inside
+the actual worker. It adds a child/grandchild regression for omitted input
+denial and keeps the supplied-input EOF case unchanged.
+
+At the prior source `7001c6e`, Core producer `145665306850` and host boundaries
 `145665307047` passed. Universal extension job `145669523355` again failed
 dependency resolution with Maven Central HTTP 429. Package/runtime acceptance
 is still absent for this source. A new source push reruns the entire workflow,
 including its same-run/attempt capability producer.
+
+At diagnostic source `7e09a73`, Core producer `145681819088`, host boundaries
+`145681819123` and universal extension `145685563678` completed successfully.
+Android x64 job `145681818879` failed resolving Kotlin 2.0.21 with a Maven
+Central HTTP 429. Linux failed the unsendable-input test above. The application
+workflow is not green. The extension success remains component evidence;
+it does not satisfy actual Next UID, signer, page-size or promotion gates.

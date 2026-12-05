@@ -33,6 +33,8 @@ created/exited/active/pending counts. `OfflineHostPolicy` takes `scratchPath`,
 optional `projectPath`, an output `SendPort` and optional `stdinBytes`.
 Its `forDescendant()` preserves roots/output and gives supplied-input children
 empty EOF. Omitted input remains denied in every descendant.
+The isolate request carries a sendable configuration record only. Reconstruct
+the policy in the receiving worker; never send its live standard-stream reader.
 
 ## 3. Contracts
 

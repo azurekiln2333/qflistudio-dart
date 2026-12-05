@@ -7,8 +7,8 @@ import 'permissions.dart';
 
 /// Opt-in host boundaries for an offline editor execution.
 ///
-/// This is a transferable configuration: child interpreters receive the same
-/// absolute roots and output port. Explicit runtime permissions are still
+/// Child interpreters reconstruct the same absolute roots and output port.
+/// Run-owned standard streams stay local. Explicit runtime permissions are still
 /// required; this policy only narrows what those grants can authorize.
 /// Symbolic-link traversal, process execution and network access are unavailable.
 /// Standard input is unavailable unless finite bytes are explicitly supplied.
@@ -29,12 +29,15 @@ class OfflineHostPolicy {
   final SendPort output;
   final _RunStdin? _stdin;
 
+  /// Transfer only finite EOF or denial, never a live stream or root input.
+  List<int>? get descendantStdinBytes => _stdin == null ? null : const [];
+
   /// Descendants inherit the ceiling and output, never the root input bytes.
   OfflineHostPolicy forDescendant() => OfflineHostPolicy(
     scratchPath: scratchPath,
     projectPath: projectPath,
     output: output,
-    stdinBytes: _stdin == null ? null : const [],
+    stdinBytes: descendantStdinBytes,
   );
 
   static final Object _zoneKey = Object();
