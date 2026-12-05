@@ -34,4 +34,4 @@ This task does not upgrade SDK inputs, change the language app identity, add pac
 
 ## Dependencies
 
-Core S3 owner acceptance is now recorded at merge `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524`, with main runs `47254204593` and `47254204633` successful. The current Dart Core pin is still `8e031313ffc8d531c5a6b4d131f721f35da04c86`; adopting the accepted API and validating this owner integration are separate unfinished work. Next owns the host supervisor and real UID execution harness. Independent native and packaging preparation can proceed now.
+Core S3 owner acceptance is recorded at merge `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524`, with main runs `47254204593` and `47254204633` successful. Dart's scoped workflow pin and canonical producer integration now use that revision; this owner's hosted validation and receiver integration remain distinct acceptance steps. Next owns the host supervisor and real UID execution harness. Independent native and packaging preparation can proceed now.

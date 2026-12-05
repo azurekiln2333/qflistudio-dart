@@ -73,3 +73,18 @@ Core S3 merge `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524` now has an owner accept
   main checks, branch retirement and task archival are still outstanding.
 - Do not mark the task complete or emit `ALL-DONE` solely because the six
   existing component workflows pass.
+
+## Scoped Core integration units
+
+1. Root updates workflow checkout/provenance pins to accepted Core `97cad7e`,
+   adds the hosted canonical producer and connects its same-attempt artifact
+   to the standalone packager. The packaging owner adds required canonical
+   bytes/digest inputs and strict mismatch regressions. No schema change.
+2. The portable runtime owner adds explicit argv and opt-in finite input to
+   existing runtime/policy APIs. Omitted input retains denial; explicit empty
+   input is EOF. Descendants inherit EOF instead of replaying parent input.
+   Ordinary local UI, output line streams and existing call defaults stay the
+   same. This is a prerequisite, not receiver or availability activation.
+3. Bounded raw receiver output, synchronous stop handles and truthful cleanup
+   receipts follow as independently reviewed runtime units. Actual OHOS OS
+   caller/grant/stage/Ability ports still need their owned integration.

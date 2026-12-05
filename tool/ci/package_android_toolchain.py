@@ -1075,6 +1075,28 @@ def parse_android_version_code(raw: Any) -> int:
     return code
 
 
+def load_capability_inputs(source: Path, canonical: Path, digest: Path) -> tuple[dict[str, Any], bytes, str]:
+    source_path = require_regular_source(source)
+    canonical_path = require_regular_source(canonical)
+    digest_path = require_regular_source(digest)
+    raw_capabilities = source_path.read_bytes()
+    if len(raw_capabilities) > MAX_CAPABILITY_BYTES:
+        fail("Canonical capability document exceeds 16 KiB")
+    capabilities = validate_capabilities(parse_json(raw_capabilities, str(source_path)))
+    core_capability = canonical_path.read_bytes()
+    if len(core_capability) > MAX_CAPABILITY_BYTES:
+        fail("Core canonical capability document exceeds 16 KiB")
+    if core_capability != canonical_json(capabilities):
+        fail("Core capability bytes differ from the validated source canonical JSON")
+    raw_digest = digest_path.read_bytes()
+    if re.fullmatch(rb"[0-9a-f]{64}", raw_digest) is None:
+        fail("Core capability digest must be exactly 64 lowercase ASCII hexadecimal bytes")
+    capability_hash = raw_digest.decode("ascii")
+    if capability_hash != sha256_bytes(core_capability):
+        fail("Core capability digest does not match canonical bytes")
+    return capabilities, core_capability, capability_hash
+
+
 def prepare(args: argparse.Namespace) -> None:
     sdk_stage = source_directory(Path(args.sdk_stage))
     native_stage = source_directory(Path(args.native_stage))
@@ -1097,15 +1119,8 @@ def prepare(args: argparse.Namespace) -> None:
     if lock_path.read_bytes() != tracked_lock_bytes:
         fail("Android SDK lock override must be byte-identical to the tracked lock")
     lock, package_hashes = locked_sdk_inputs(lock_path, package_map)
-    capability_source = require_regular_source(Path(args.capabilities))
-    raw_capabilities = capability_source.read_bytes()
-    if len(raw_capabilities) > MAX_CAPABILITY_BYTES:
-        fail("Canonical capability document exceeds 16 KiB")
-    capabilities = validate_capabilities(parse_json(raw_capabilities, str(capability_source)))
-    canonical_capability = canonical_json(capabilities)
-    if len(canonical_capability) > MAX_CAPABILITY_BYTES:
-        fail("Canonical capability document exceeds 16 KiB")
-    capability_hash = sha256_bytes(canonical_capability)
+    capabilities, canonical_capability, capability_hash = load_capability_inputs(
+        Path(args.capabilities), Path(args.canonical_capabilities), Path(args.capability_digest))
     assets_version = f"dart-sdk-{SDK_VERSION}-r{capabilities['revision']}"
 
     # Native and SDK inputs must be regular and cannot be followed through links.
@@ -1758,6 +1773,8 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--version-code", required=True)
     prepare_parser.add_argument("--lock", default=str(LOCK_PATH))
     prepare_parser.add_argument("--capabilities", default=str(CAPABILITY_PATH))
+    prepare_parser.add_argument("--canonical-capabilities", required=True)
+    prepare_parser.add_argument("--capability-digest", required=True)
     verify_parser = subparsers.add_parser("verify", help="inspect final APK bytes, manifest, assets and 16 KiB alignment")
     verify_parser.add_argument("--apk", required=True)
     verify_parser.add_argument("--prepared", required=True)

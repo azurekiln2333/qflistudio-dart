@@ -107,3 +107,28 @@ unchanged mandatory access check. Official systemd 255 `udevadm` documentation
 defines `settle` as waiting for queued events and supports an explicit timeout.
 The failure log alone does not establish whether event timing caused the
 failed access check; the next hosted attempt must validate this correction.
+
+## A46 and KVM hosted success
+
+Exact source `1b1a0a06d238755a373d48d0552e74766a70df93` includes the native
+A46 change, five real-adapter host tests and the bounded KVM wait. Application
+run `47509771741`, pull_request attempt 1, completed successfully. All six
+jobs passed: Windows `145642236856`, Linux `145642237044`, host boundaries
+`145642237064`, Android arm64 `145642237127`, Android x64 `145642237147`,
+and universal extension `145642332870`. The host log reports CTest 1/1 and
+132 Python tests passing. The extension passed final APK inspection, KVM
+preparation and the real Android SDK double-adapter runtime step.
+
+At the same source, Cloud `47509771731`, Archive `47509771760`, Android SDK
+`47509771806` and OHOS `47509771780` completed successfully. Apple
+`47509771904` was still queued at this checkpoint. This is not an all-six
+workflow receipt. Later Core/portable edits require their own exact-head runs.
+The Android execution remains the API29 x86_64 shell-UID component diagnostic;
+actual Next UID, device/signing and publication gates remain open.
+
+At the later final-head read, all six latest pull_request runs at `1b1a0a0`
+were completed/success, attempt 1. Apple `47509771904` also passed all three
+jobs: iOS `145642254517`, macOS x64 `145642254634` and macOS arm64
+`145642254690`. The final PR head remained the full `1b1a0a0` source SHA
+above. This closes the component CI checkpoint only; the pending Core and
+portable source units still need fresh hosted checks.

@@ -38,17 +38,17 @@ SDK lock and existing per-ABI staging remain the inputs. Both ABI ELF inventorie
 
 ## Dependencies and availability
 
-Independent packaging and driver preparation are permitted before Core S3. Keep the current Core pin until w6A:p1 delivers a green merge receipt. Do not invent exported symbols or duplicate its shared codec in Dart/ArkTS. Adopt amendment 1 release schemas from `research/amendment1/release-gate/`. No full availability claim or acceptance closure without Next UID execution and Core/OHOS integration. Report any contradiction to w6D:p1 before changing the frozen schema.
+Independent packaging and driver preparation preceded Core S3. Its green merge receipt now permits scoped adoption of `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524`. Use the actual exported codec and receiver APIs. Do not invent exported symbols or duplicate its shared codec in Dart/ArkTS. Adopt amendment 1 release schemas from `research/amendment1/release-gate/`. No full availability claim or acceptance closure without Next UID execution and Core/OHOS integration. Report any contradiction to w6D:p1 before changing the frozen schema.
 
 Next amendment 6 `b3c53351fd01cc3dd6996aa910e9bbbaa302098d` is current full authority. Its JSON-only applicability changes do not extend to Dart; A5 package grammar is unchanged. Next owns a complete private frozen input snapshot through process and stream cleanup, preserving relative import paths. This resolves the previously open cooperating-host pathname agreement; it does not create a malicious same-UID sandbox. Runtime proof of that host implementation remains pending.
 
 ### Amendment 5 owned change
 
-The native request parser currently compares `lease.packageName` with the Dart
-extension ID before establishing correlation. Amendment 5 requires generic
+Before amendment 5 the native request parser compared `lease.packageName` with
+the Dart extension ID before establishing correlation. It now uses generic
 decoded package syntax at that point: a fullmatch of
 `[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+`, with 3..223 decoded
-UTF-8 bytes. Implement this at `native/toolchain/src/toolchain.cpp`, preserving
+UTF-8 bytes in `native/toolchain/src/toolchain.cpp`, preserving
 the exact decoded value in the accepted lease. Invalid syntax stays preaccept.
 Valid different names reach the existing action/language semantic checks.
 Next owns allowlist, host-package and installed-identity rejection before launch.
@@ -57,6 +57,21 @@ Direct native tests and `test/toolchain/test_host_driver.py` cover decoded
 lengths, segment rules, escape equivalence, exact identity and failure stages.
 The native README and backend boundary spec record this split. No package
 identity, capability, release schema, path grammar or Core pin changes.
+
+## Core capability producer integration
+
+All three product workflows pin the accepted Core merge and record that same
+SHA in existing provenance. A separate application-workflow job resolves the
+product dependencies and calls Core's `canonicalize_capabilities.dart` with
+the product package configuration. It generates and checks the complete
+dual-profile capability bytes and their lowercase SHA-256 digest.
+
+The universal extension consumes only the same run/attempt's two-file artifact.
+Its prepare entry requires both files, compares them against independent
+Python strict-profile/canonical/hash checks, then writes the supplied Core
+bytes and digest into the existing package layout. No missing-input fallback
+or schema extension is introduced. Final APK byte/hash checks stay mandatory.
+OHOS receiver ports and device availability remain separate unfinished units.
 
 ## Review and rollback
 

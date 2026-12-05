@@ -14,7 +14,8 @@ package grammar and amendment 4 opaque identity rules unchanged.
 - `libqfli_dart_command.so run ENTRY [ARGS...]` emits ordinary program streams.
 - `libqfli_dart_command.so compile kernel ENTRY -o OUTPUT` reserves a new output.
 - `package_android_toolchain.py prepare` consumes both locked SDK packages,
-  staged SDKs and installed adapters; `verify` checks the final universal APK.
+  staged SDKs, installed adapters and required `--canonical-capabilities` /
+  `--capability-digest` Core outputs; `verify` checks the final universal APK.
 - Hosted host tests use `QFLI_TOOLCHAIN_HOST_BUILD` after CMake/CTest. This
   environment variable belongs to the test harness, never native discovery.
 
@@ -47,6 +48,15 @@ Capabilities reject NUL, floats, invalid Unicode and duplicate decoded keys.
 Canonical strings and scalar key ordering follow the frozen vectors. queryModes
 is required only for query, nonempty and unique, containing statement/script.
 Preserve array order. No normalization, BOM, whitespace or final LF is added.
+
+The accepted Core `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524` CLI generates
+the complete capability document and digest on a hosted runner. Preparation
+compares the supplied bytes with independent strict-profile/canonical checks,
+requires exactly 64 lowercase ASCII digest bytes, checks SHA-256 and packages
+those supplied bytes. Missing, linked or changed inputs fail closed. The
+producer and consumer share a run/attempt-qualified artifact. A retry must
+rerun the entire application workflow so the new attempt generates its own
+outputs; never consume a previous attempt's artifact.
 
 The SDK stage ID is an opaque format-checked producer identifier. PowerShell
 Sort-Object order is not Python ordinal order. Verify every exported SDK path,

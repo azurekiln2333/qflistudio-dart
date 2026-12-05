@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: azurekiln2333/qflistudio-core
-          ref: 8e031313ffc8d531c5a6b4d131f721f35da04c86
+          ref: 97cad7ed134f6f9f3f1dae00a1a4a51586b4a524
           path: qflistudio-core
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,7 +181,7 @@ jobs:
               digest = hashlib.file_digest(stream, 'sha256').hexdigest()
           (output / 'SHA256SUMS').write_text(f'{digest}  {target.name}\n')
           evidence = {'commit': os.environ['GITHUB_SHA'], 'runId': os.environ['GITHUB_RUN_ID'],
-                      'coreCommit': '8e031313ffc8d531c5a6b4d131f721f35da04c86',
+                      'coreCommit': '97cad7ed134f6f9f3f1dae00a1a4a51586b4a524',
                       'flutterCommit': '00b0c91f06209d9e4a41f71b7a512d6eb3b9c694',
                       'platform': platform, 'architecture': os.environ['CI_ARCH'],
                       'signing': 'ephemeral debug key' if platform == 'android' else 'unsigned',
@@ -267,9 +267,63 @@ jobs:
           QFLI_TOOLCHAIN_HOST_BUILD: ${{ runner.temp }}/toolchain-host
         run: python3 -m unittest discover -s test/toolchain -p 'test_*.py' -v
 
+  toolchain-capabilities:
+    name: Generate capabilities with the accepted Core codec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: qfli_dart
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: qfli_dart
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: azurekiln2333/qflistudio-core
+          ref: 97cad7ed134f6f9f3f1dae00a1a4a51586b4a524
+          path: qflistudio-core
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: flutter/flutter
+          ref: 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694 # 3.41.9
+          path: flutter
+          persist-credentials: false
+      - name: Bootstrap the pinned Flutter toolchain
+        run: |
+          git -C ../flutter tag 3.41.9 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694
+          echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
+          ../flutter/bin/flutter --version
+      - name: Prepare the accepted Core and resolve producer dependencies
+        run: |
+          python3 ../qflistudio-core/tool/ci/prepare_flutter_core.py --core-root ../qflistudio-core --sdk-root ../flutter --sdk-revision 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694 --flavor official --app-root .
+          flutter pub get
+      - name: Generate and check complete canonical capability bytes
+        run: |
+          set -euo pipefail
+          producer=(dart --packages="$GITHUB_WORKSPACE/qfli_dart/.dart_tool/package_config.json"
+            "$GITHUB_WORKSPACE/qflistudio-core/tool/interop/canonicalize_capabilities.dart"
+            --input "$GITHUB_WORKSPACE/qfli_dart/toolchain/capabilities.json"
+            --output "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.json"
+            --digest-output "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.sha256")
+          "${producer[@]}"
+          "${producer[@]}" --check
+      - name: Upload this run attempt's Core capability outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dart-toolchain-core-capabilities-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/toolchain-core-capabilities/capabilities.json
+            ${{ runner.temp }}/toolchain-core-capabilities/capabilities.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   toolchain-package:
     name: Inspect and exercise the universal Dart extension
-    needs: [toolchain-host]
+    needs: [toolchain-host, toolchain-capabilities]
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -337,11 +391,18 @@ jobs:
               "native/build/android/jniLibs/$abi/libqfli_dartvm.so" \
               "native/build/android/jniLibs/$abi/libqfli_dart_bin_dartaotruntime.so"
           done
+      - name: Download this run attempt's Core capability outputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dart-toolchain-core-capabilities-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/toolchain-core-capabilities
       - name: Generate the complete two-ABI package inventory
         shell: bash
         run: |
           set -euo pipefail
           python3 tool/ci/package_android_toolchain.py prepare \
+            --canonical-capabilities "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.json" \
+            --capability-digest "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.sha256" \
             --sdk-stage native/build/android --native-stage native/build/android \
             --strip-tool "$TOOLCHAIN_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
             --sdk-package "arm64-v8a=$RUNNER_TEMP/toolchain-input-arm64-v8a/package.deb" \
