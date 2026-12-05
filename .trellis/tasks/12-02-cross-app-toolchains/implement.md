@@ -22,7 +22,7 @@
 
 ## Current external gates
 
-Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve them as open dependencies, never substitute fabricated signatures or a shell UID run. Independent driver/package work continues.
+Core S3 merge `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524` now has an owner acceptance receipt and successful main runs `47254204593` / `47254204633`. Dart API adoption and owner validation are still unfinished. Next executable hosted harness acceptance remains a separate dependency; never substitute fabricated signatures or a shell UID run. Independent driver/package work continues.
 ## Amendment 1 and portable input follow-up
 
 - Current authority: `research/amendment1/design.md`, exact Next `a22773e89f6a04bfcb3006342c10da84fd1217cb`.
@@ -51,3 +51,25 @@ Core S3 SHA/API receipt and Next executable hosted harness are pending. Preserve
 - Root invokes the helper inside the pinned emulator action after final APK inspection. It runs the actual packaged x86_64 SDK under shell UID 2000 on API 29, checks finite input/source/import/file I/O and both source-free Kernel routes, and uploads only the bounded diagnostic report.
 - Reports separate exact PR source SHA from the synthetic checkout SHA. They explicitly leave Next runtime acceptance and the complete protocol boundary matrix unpassed.
 - SDK staging must include hidden files/directories. The only source exclusion stays `.sym`; locked package-to-stage byte equality remains mandatory.
+
+## Amendment 5 implementation and remaining acceptance
+
+- Current full authority is `research/amendment6/design.md`, exact Next
+  `b3c53351fd01cc3dd6996aa910e9bbbaa302098d`. Its JSON-only changes leave the
+  A5 section 6.3 and implementation section 10 A46 requirements unchanged.
+  Amendment 4 opaque identities remain unchanged.
+- Native owner implements decoded Android lease package syntax in the existing
+  request parser and direct native tests. Host-test owner adds real adapter
+  assertions for preaccept rejection, exact lease echo and semantic errors.
+- Root updates these records, obtains independent source review, commits the
+  coherent A46 unit, pushes and observes fresh exact-head hosted checks.
+- Historical baseline `637bfce4ab417629e5376734f69aa20da2a30b0a` has all six
+  PR workflows successful. Its Android shell-UID SDK test passed. That result
+  does not validate later A46 edits or the remaining external gates.
+- Core integration, actual Next UID/signer/16 KiB execution, an approved input
+  acquisition route and candidate/gate/promotion implementation remain required.
+  The preserved-binary acquisition proposal remains independently unadopted; it
+  is not an additional frozen A46 requirement. PR merge, exact
+  main checks, branch retirement and task archival are still outstanding.
+- Do not mark the task complete or emit `ALL-DONE` solely because the six
+  existing component workflows pass.

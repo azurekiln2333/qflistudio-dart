@@ -6,7 +6,7 @@ Let QFLIStudio compile Dart source to Kernel and run Dart source or Kernel throu
 
 ## Authority and scope
 
-The user approved implementation on 2026-12-02. Current complete authority is Next revision 1 amendment 3, `2ceb001003b4185b01544242116bb7fb0d07e1e4`, preserved under `research/amendment3/`. Amendment 2 settles Android snapshot and parser boundaries. Amendment 1 remains the source for unchanged closed release records under `research/amendment1/release-gate/`. Earlier immutable receipts and the original `research/frozen-next-contract.md` remain historical evidence.
+The user approved implementation on 2026-12-02. Current complete authority is Next revision 1 amendment 6, `b3c53351fd01cc3dd6996aa910e9bbbaa302098d`, preserved under `research/amendment6/`. Its JSON-only product exception does not change Dart. Amendment 5 separates decoded Android lease package syntax from identity and correlation. Amendment 4 defines opaque engine/archive/artifact identities. Amendment 2 settles Android snapshot and parser boundaries. Amendment 1 remains the source for unchanged closed release records under `research/amendment1/release-gate/`. Earlier immutable receipts and the original `research/frozen-next-contract.md` remain historical evidence.
 
 Requirements:
 
@@ -34,4 +34,4 @@ This task does not upgrade SDK inputs, change the language app identity, add pac
 
 ## Dependencies
 
-Core owner w6A:p1 has accepted ownership and will deliver the merged implementation SHA and entry points. The current Core pin remains `8e031313ffc8d531c5a6b4d131f721f35da04c86` until that receipt. Next owner w6D:p1 owns the host supervisor and real UID execution harness. Independent native and packaging preparation can proceed now.
+Core S3 owner acceptance is now recorded at merge `97cad7ed134f6f9f3f1dae00a1a4a51586b4a524`, with main runs `47254204593` and `47254204633` successful. The current Dart Core pin is still `8e031313ffc8d531c5a6b4d131f721f35da04c86`; adopting the accepted API and validating this owner integration are separate unfinished work. Next owns the host supervisor and real UID execution harness. Independent native and packaging preparation can proceed now.

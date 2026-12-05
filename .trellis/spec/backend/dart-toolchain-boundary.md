@@ -3,8 +3,10 @@
 ## 1. Scope / Trigger
 
 Read this before changing `native/toolchain`, the standalone Android extension,
-its package verifier, or hosted runtime gates. Frozen Next amendment 3 is
-`2ceb001003b4185b01544242116bb7fb0d07e1e4`; later amendments need an exact receipt.
+its package verifier, or hosted runtime gates. Frozen Next amendment 6 is
+`b3c53351fd01cc3dd6996aa910e9bbbaa302098d`, preserved in the task's
+`research/amendment6/`. Its JSON-only exception leaves Dart's amendment 5
+package grammar and amendment 4 opaque identity rules unchanged.
 
 ## 2. Signatures
 
@@ -25,6 +27,14 @@ request files and invalid correlation fail before accepted: empty stdout,
 one fixed stderr diagnostic of at most 4096 bytes including LF, exit 2.
 The lease ABI must match the compiled driver. Version is a positive canonical
 decimal string bounded to `9223372036854775807`.
+
+Lease package names use the complete decoded ASCII grammar
+`[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+`, 3..223 UTF-8 bytes.
+Decode JSON escapes before validating; preserve the exact decoded identity.
+Do not trim, fold case, impose DNS/keyword rules or require the fixed Dart ID
+at this syntax boundary. Invalid names reject before accepted. Valid different
+names correlate and echo unchanged; subsequent action/language failures stay
+structured. Next owns allowlist, host-package and installed-identity checks.
 
 Once correlation is trusted, semantic failures follow accepted. Escaped NUL
 in entry/argv and noninteger timeout tokens produce `bad_request`. Intermediate
@@ -50,6 +60,9 @@ Classify ELF kind from bytes; a `libqfli_dart_` prefix does not mean shared.
 | Input | Required result |
 | --- | --- |
 | Opposite compiled ABI, zero/overflow lease version | Preaccept rejection |
+| Package `a.b`, 223-byte valid name, equivalent JSON escapes | Correlate and echo exact decoded lease |
+| Package over 223 bytes, bad segments, controls or non-ASCII | Preaccept rejection |
+| Valid different package plus unsupported language | Accepted exact lease then unsupported_language |
 | Legal timeout `1000.0`/`1e3`, semantic escaped NUL | Accepted then bad_request |
 | Non-root traversal through 0111 ancestor | Valid final file remains accessible |
 | SDK path missing, extra or digest changed | Preparation fails |
@@ -63,6 +76,11 @@ Good: locked SDK export inventory equals staging, adapter copies are stripped
 before hashing, and final APK bytes match that inventory. Base: host fixtures
 prove protocol behavior with a synthetic VM. Bad: treating host fixtures or ELF
 alignment as execution under Android or the real Next UID.
+
+For lease syntax, `a.B` and `a.b` are distinct valid identities; escaped
+`a.b` decodes to the same identity as literal `a.b`. A valid different package
+reaches normal semantics. Replacing it with the fixed Dart ID would destroy
+host correlation and is forbidden.
 
 ## 6. Required Checks
 
@@ -80,6 +98,12 @@ the duplicate-member guard instead. Keep normative fixtures under `test/` so
 archiving Trellis records cannot break CI. Discover exact-head run IDs after
 each push; never carry a previous head's successful conclusion forward.
 
+A46 native and real-adapter host tests require 3/222/223-byte valid names,
+224-byte rejection, decoded escape-length checks, invalid segment/control/
+Unicode/type/duplicate-key rejection, exact lease echo and postaccept semantic
+errors. Preaccept failures must have empty stdout, the fixed stderr diagnostic
+and exit 2. These tests do not stand in for Next installed-package checks.
+
 ## 7. Wrong vs Correct
 
 Wrong: infer shared ELF kind from its renamed `.so` file, reproduce a producer
@@ -87,3 +111,8 @@ digest with a different sorting algorithm, or test only isolated helpers.
 Correct: inspect byte-derived kind and complete source inventory, then invoke
 the real stage loader and final APK boundary with both positive and negative
 fixtures. Check hosted build-tool paths explicitly rather than assuming PATH.
+
+Wrong: accept a package by prefix match, count JSON escape spelling or reject
+a valid different package at the grammar boundary. Correct: validate the
+complete decoded value, retain its exact identity and keep host identity
+authorization separate from driver syntax.
