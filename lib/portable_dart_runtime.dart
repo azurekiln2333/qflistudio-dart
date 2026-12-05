@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -24,11 +25,46 @@ class PortableDartRun {
 
 /// Runs preloaded project sources without SDK, source downloads or native exec.
 /// Each run owns its temporary IO directory and all descendant native isolates.
+/// Omitted stdin stays unavailable; an explicit empty input is finite EOF.
 Future<PortableDartRun> startPortableDart({
   required Map<String, Map<String, String>> packages,
   required String entryUri,
   String? projectPath,
+  List<String> argv = const [],
+  List<int>? stdinBytes,
 }) async {
+  if (argv.length > 64) {
+    throw ArgumentError.value(argv, 'argv', '最多支持 64 个参数');
+  }
+  final arguments = List<String>.unmodifiable(argv);
+  var argumentBytes = 0;
+  for (final argument in arguments) {
+    if (argument.length > 4096 || argument.contains('\u0000')) {
+      throw ArgumentError.value(argv, 'argv', '参数不得含 NUL 或超过 4096 字节');
+    }
+    final bytes = utf8.encode(argument);
+    if (bytes.length > 4096) {
+      throw ArgumentError.value(argv, 'argv', '参数不得含 NUL 或超过 4096 字节');
+    }
+    argumentBytes += bytes.length;
+  }
+  if (argumentBytes > 16384) {
+    throw ArgumentError.value(argv, 'argv', '参数总长不得超过 16384 字节');
+  }
+  if (stdinBytes != null && stdinBytes.length > 4096) {
+    throw ArgumentError.value(stdinBytes, 'stdinBytes', '输入不得超过 4096 字节');
+  }
+  final input = stdinBytes == null ? null : List<int>.unmodifiable(stdinBytes);
+  if (input != null) {
+    if (input.any((byte) => byte <= 0 || byte > 255)) {
+      throw ArgumentError.value(
+        stdinBytes,
+        'stdinBytes',
+        '输入不得含 NUL、无效字节或超过 4096 字节',
+      );
+    }
+    utf8.decode(input);
+  }
   final sources = <String, String>{
     for (final package in packages.entries)
       for (final file in package.value.entries)
@@ -107,6 +143,8 @@ Future<PortableDartRun> startPortableDart({
         entryUri: entryUri,
         projectPath: root,
         scratchPath: scratch.path,
+        argv: arguments,
+        stdinBytes: input,
       ),
       onError: messages.sendPort,
       debugName: 'qfli-dart-portable',
@@ -142,6 +180,8 @@ typedef _ExecutionRequest = ({
   String entryUri,
   String projectPath,
   String scratchPath,
+  List<String> argv,
+  List<int>? stdinBytes,
 });
 
 Future<void> _execute(_ExecutionRequest request) async {
@@ -163,6 +203,7 @@ Future<void> _execute(_ExecutionRequest request) async {
                   projectPath: request.projectPath,
                   scratchPath: request.scratchPath,
                   output: request.output,
+                  stdinBytes: request.stdinBytes,
                 ),
               )
               ..grant(FilesystemPermission.readPath(request.projectPath))
@@ -177,7 +218,7 @@ Future<void> _execute(_ExecutionRequest request) async {
             sourceUri: request.entryUri,
             sources: request.sources,
             positionalArgs: _mainAcceptsArguments(source)
-                ? [<String>[]]
+                ? [List<String>.of(request.argv)]
                 : const [],
           ),
         );

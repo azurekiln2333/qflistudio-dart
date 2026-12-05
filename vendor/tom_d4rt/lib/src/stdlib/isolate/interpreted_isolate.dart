@@ -591,7 +591,7 @@ _Request _request(
     basePath: visitor.moduleLoader.basePath,
     allowFileSystemImports: visitor.moduleLoader.allowFileSystemImports,
     supervisor: InterpretedIsolateSupervisor.spawnBrokerPort,
-    hostPolicy: runtime?.hostPolicy,
+    hostPolicy: runtime?.hostPolicy?.forDescendant(),
   );
 }
 

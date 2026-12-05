@@ -40,7 +40,12 @@ Future<void> _expectDenied(
 }
 
 class _OfflineRun {
-  _OfflineRun(Directory scratch, {Directory? project, bool grants = true}) {
+  _OfflineRun(
+    Directory scratch, {
+    Directory? project,
+    bool grants = true,
+    List<int>? stdinBytes,
+  }) {
     _port.listen((message) {
       if (message is! Map) return;
       if (message['_barrier'] case final int id) {
@@ -57,6 +62,7 @@ class _OfflineRun {
         scratchPath: scratch.path,
         projectPath: project?.path,
         output: _port.sendPort,
+        stdinBytes: stdinBytes,
       ),
     );
     if (grants) {
@@ -158,11 +164,13 @@ class _Fixture {
     bool project = false,
     bool broad = false,
     bool grants = true,
+    List<int>? stdinBytes,
   }) {
     final run = _OfflineRun(
       scratch,
       project: project ? this.project : null,
       grants: grants,
+      stdinBytes: stdinBytes,
     );
     if (broad) run.grantBroadly();
     _runs.add(run);
@@ -679,6 +687,190 @@ Future<void> main() async {
         File(p.join(fixture.project.path, 'child.txt')).readAsStringSync(),
         'child file',
       );
+    });
+  });
+
+  group('finite standard input', () {
+    test('one input cursor survives getters and zone reentry', () {
+      final bytes = utf8.encode('!你好\r\nlast');
+      final runtime = fixture.run(stdinBytes: bytes).runtime;
+      bytes.fillRange(0, bytes.length, 120);
+      final input = runtime.runWithHostPolicy(() => stdin);
+      final other = fixture.run(stdinBytes: [121]).runtime;
+      expect(input.hasTerminal, isFalse);
+      expect(input.supportsAnsiEscapes, isFalse);
+      expect(input.isBroadcast, isFalse);
+      runtime.runWithHostPolicy(() {
+        expect(stdin, same(input));
+        expect(stdin.readByteSync(), 33);
+        runtime.runWithHostPolicy(() => expect(stdin, same(input)));
+        other.runWithHostPolicy(() {
+          expect(stdin, isNot(same(input)));
+          runtime.runWithHostPolicy(() {
+            expect(stdin, same(input));
+            expect(stdin.readLineSync(encoding: utf8), '你好');
+          });
+          expect(stdin.readByteSync(), 121);
+        });
+      });
+      runtime.runWithHostPolicy(() {
+        expect(stdin, same(input));
+        expect(stdin.readLineSync(encoding: utf8), 'last');
+        expect(stdin.readLineSync(), isNull);
+        expect(stdin.readByteSync(), -1);
+      });
+    });
+
+    test('separate interpreter executions keep the same input cursor', () async {
+      final run = fixture.run(stdinBytes: utf8.encode('first\nsecond\n'));
+      const source =
+          "import 'dart:io'; void main() { print(stdin.readLineSync()); }";
+      expect(await run.execute(source), isNull);
+      expect(await run.execute(source), isNull);
+      expect(await run.execute(source), isNull);
+      await run.waitForOutput('first\nsecond\nnull\n');
+    });
+
+    test('line reads honor encoding, CRLF, empty lines and a final CR', () {
+      final runtime = fixture
+          .run(stdinBytes: utf8.encode('é\r\n\nkeep\nlast\r'))
+          .runtime;
+      runtime.runWithHostPolicy(() {
+        expect(stdin.readLineSync(encoding: latin1), 'Ã©');
+        expect(stdin.readLineSync(encoding: utf8), '');
+        expect(
+          stdin.readLineSync(encoding: utf8, retainNewlines: true),
+          'keep\n',
+        );
+        expect(stdin.readLineSync(encoding: utf8), 'last\r');
+        expect(stdin.readLineSync(encoding: utf8), isNull);
+      });
+      final retained = fixture.run(stdinBytes: utf8.encode('é\r\n')).runtime;
+      retained.runWithHostPolicy(() {
+        expect(
+          stdin.readLineSync(encoding: utf8, retainNewlines: true),
+          'é\r\n',
+        );
+      });
+    });
+
+    test('byte reads and decoder errors consume the same finite cursor', () {
+      final runtime = fixture.run(stdinBytes: utf8.encode('é\nnext')).runtime;
+      runtime.runWithHostPolicy(() {
+        expect(stdin.readByteSync(), 0xC3);
+        expect(() => stdin.readLineSync(encoding: utf8), throwsFormatException);
+        expect(stdin.readLineSync(), 'next');
+        expect(stdin.readByteSync(), -1);
+      });
+    });
+
+    for (final bytes in [<int>[], utf8.encode('!你好\r\ntail😀')]) {
+      test('single listener drains remaining bytes (${bytes.length})', () async {
+        final runtime = fixture.run(stdinBytes: bytes).runtime;
+        final input = runtime.runWithHostPolicy(() => stdin);
+        if (bytes.isNotEmpty) {
+          expect(input.readByteSync(), 33);
+          expect(input.readLineSync(encoding: utf8), '你好');
+        }
+        final chunks = await input.toList().timeout(_timeout);
+        expect(
+          chunks.expand((chunk) => chunk).toList(),
+          utf8.encode(bytes.isEmpty ? '' : 'tail😀'),
+        );
+        expect(() => input.listen((_) {}), throwsStateError);
+        expect(input.readByteSync(), -1);
+        expect(input.readLineSync(), isNull);
+      });
+    }
+
+    test('paused stream delivers the remainder after a sync read', () async {
+      final runtime = fixture.run(stdinBytes: utf8.encode('!tail')).runtime;
+      final input = runtime.runWithHostPolicy(() => stdin);
+      final chunks = <int>[];
+      final done = Completer<void>();
+      final subscription = input.listen(
+        (bytes) {
+          chunks.addAll(bytes);
+          expect(input.readByteSync(), -1);
+        },
+        onDone: done.complete,
+      );
+      subscription.pause();
+      expect(input.readByteSync(), 33);
+      await Future<void>.delayed(Duration.zero);
+      expect(chunks, isEmpty);
+      subscription.resume();
+      await done.future.timeout(_timeout);
+      expect(chunks, utf8.encode('tail'));
+      expect(() => input.listen((_) {}), throwsStateError);
+    });
+
+    test('cancelling a subscription keeps the single listener rule', () async {
+      final runtime = fixture.run(stdinBytes: utf8.encode('finite')).runtime;
+      final input = runtime.runWithHostPolicy(() => stdin);
+      var dataEvents = 0;
+      final subscription = input.listen((_) => dataEvents++);
+      subscription.pause();
+      await subscription.cancel().timeout(_timeout);
+      await Future<void>.delayed(Duration.zero);
+      expect(dataEvents, 0);
+      expect(() => input.listen((_) {}), throwsStateError);
+    });
+
+    test('supplied bytes are validated before input access', () {
+      final port = ReceivePort();
+      addTearDown(port.close);
+      OfflineHostPolicy policy(List<int> bytes) => OfflineHostPolicy(
+        scratchPath: fixture.scratch.path,
+        output: port.sendPort,
+        stdinBytes: bytes,
+      );
+      for (final bytes in [List.filled(4097, 1), [0], [-1], [256]]) {
+        expect(() => policy(bytes), throwsArgumentError);
+      }
+      expect(() => policy([0xE4, 0xBD]), throwsFormatException);
+      final empty = policy([]);
+      empty.run(() {
+        expect(stdin.readByteSync(), -1);
+        expect(stdin.readLineSync(), isNull);
+      });
+    });
+
+    test('descendants keep policy roots and output with EOF', () async {
+      final root = fixture
+          .run(project: true, stdinBytes: utf8.encode('root'))
+          .runtime
+          .hostPolicy!;
+      final child = root.forDescendant();
+      final grandchild = child.forDescendant();
+      for (final descendant in [child, grandchild]) {
+        expect(descendant.projectPath, root.projectPath);
+        expect(descendant.scratchPath, root.scratchPath);
+        expect(descendant.output, root.output);
+        expect(descendant.allows({'type': 'network'}), isFalse);
+        expect(descendant.allows({'type': 'process'}), isFalse);
+        expect(descendant.allows({'type': 'isolate', 'spawn': true}), isTrue);
+        expect(
+          descendant.allows({
+            'type': 'filesystem',
+            'path': fixture.outside.path,
+            'read': true,
+          }),
+          isFalse,
+        );
+        await descendant.run(() async {
+          expect(Directory.current.path, fixture.project.path);
+          expect(Directory.systemTemp.path, fixture.scratch.path);
+          expect(stdin.readByteSync(), -1);
+          expect(stdin.readLineSync(), isNull);
+          expect(await stdin.toList().timeout(_timeout), isEmpty);
+        });
+      }
+      root.run(() => expect(stdin.readLineSync(), 'root'));
+      final absent = fixture.run().runtime.hostPolicy!;
+      for (final policy in [absent, absent.forDescendant().forDescendant()]) {
+        expect(() => policy.run(() => stdin), throwsUnsupportedError);
+      }
     });
   });
 

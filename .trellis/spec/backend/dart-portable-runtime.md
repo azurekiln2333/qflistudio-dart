@@ -16,6 +16,8 @@ Future<PortableDartRun> startPortableDart({
   required Map<String, Map<String, String>> packages,
   required String entryUri,
   String? projectPath,
+  List<String> argv = const [],
+  List<int>? stdinBytes,
 });
 // PortableDartRun: Stream<String> stdout, stderr; Future<int> exitCode;
 // Future<void> Function() cancel.
@@ -28,7 +30,9 @@ always cancels in finally. `DartProjectSources` owns canonical project loading.
 Vendor `InterpretedIsolateSupervisorHost` exposes `spawn`, `waitForIdle`, `stop`,
 `sendPort`, optional `orderedExitPort` / `unhandledErrorPort`, and native worker
 created/exited/active/pending counts. `OfflineHostPolicy` takes `scratchPath`,
-optional `projectPath`, and an output `SendPort`.
+optional `projectPath`, an output `SendPort` and optional `stdinBytes`.
+Its `forDescendant()` preserves roots/output and gives supplied-input children
+empty EOF. Omitted input remains denied in every descendant.
 
 ## 3. Contracts
 
@@ -43,9 +47,20 @@ optional `projectPath`, and an output `SendPort`.
   the same checks. Reject symlink path components, including broken links, and
   do not follow links when listing. Rename/copy check both paths.
 - The policy ceiling rejects network/DNS/socket operations, native process or
-  filesystem execution, process exit, process-global cwd mutation, and stdin.
+  filesystem execution, process exit and process-global cwd mutation. Stdin
+  is denied unless the caller explicitly supplies finite bytes.
   Explicit broad permission grants must not bypass this ceiling. Output sinks
   belong to the run; closing stdout cannot close the application's stdout.
+- Snapshot argv and supplied stdin before the first await. Argv has at most
+  64 strings, 4096 UTF-8 bytes each and 16384 bytes combined, without NUL.
+  Argument-taking main receives a private mutable copy; no-argument main keeps
+  its existing invocation. Input has at most 4096 valid UTF-8 bytes without
+  NUL; reject invalid byte values and malformed encoding. Null means denial,
+  while an explicit empty list means EOF. Never read host stdin or input.txt.
+- The policy owns one finite stdin cursor across getters, nested zone entries
+  and repeated interpreter execution. Byte, line and single-subscription
+  stream reads consume that same cursor. Preserve explicit line encodings,
+  LF/CRLF and retainNewlines. Descendants cannot replay root bytes.
 - Isolate.run/spawn reconstruct source and required lexical captures in actual
   native workers with fresh globals/statics. Preserve collection types,
   immutability, aliasing and cycles. Unsupported interpreted objects/types,
@@ -81,6 +96,8 @@ optional `projectPath`, and an output `SendPort`.
 | Normal main plus live timer/child | Remain running until native idle and output drain |
 | Forbidden host capability | Actual denied/unsupported error, nonzero unless caught |
 | Unsupported capture or spawnUri | Explicit error, no unsupervised native execution |
+| Invalid argv or finite stdin | Reject before asynchronous runtime setup |
+| Explicit empty stdin / descendant supplied-input mode | Immediate EOF |
 | Timeout in verifier | Cancel whole tree; record failure, never skip |
 
 ## 5. Good / Base / Bad Cases
@@ -99,7 +116,9 @@ as Isolate.run, or close output when main returns while its child is still live.
 - `portable_isolate_supervisor_test.dart`: native worker ownership, pending
   creation and queued grandchild races, idle, actual typed captures, rejection.
 - `portable_offline_policy_test.dart`: real raw-path/link/temporary IO, stdout
-  decoding/close, denied network/process calls without real external effects.
+  decoding/close, denied network/process calls without real external effects;
+  finite stdin snapshot, one cursor, line encoding, mixed reads, single
+  subscription, pause/cancel and descendant EOF/denial.
 - `dart_content_portable_test.dart` and CLI verifier: every tutorial and paired
   example through the production helper, exact output, no whitelist. Legacy
   EVC tests do not stand in for this gate.

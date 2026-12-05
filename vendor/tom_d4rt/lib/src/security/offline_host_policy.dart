@@ -10,20 +10,32 @@ import 'permissions.dart';
 /// This is a transferable configuration: child interpreters receive the same
 /// absolute roots and output port. Explicit runtime permissions are still
 /// required; this policy only narrows what those grants can authorize.
-/// Symbolic-link traversal, process execution, network access and standard
-/// input are unavailable. Directory listings expose links without following
-/// them, and operations on paths containing a symbolic link are rejected.
+/// Symbolic-link traversal, process execution and network access are unavailable.
+/// Standard input is unavailable unless finite bytes are explicitly supplied.
+/// Directory listings expose links without following them, and operations on
+/// paths containing a symbolic link are rejected.
 class OfflineHostPolicy {
   OfflineHostPolicy({
     required String scratchPath,
     String? projectPath,
     required this.output,
+    List<int>? stdinBytes,
   }) : scratchPath = _absoluteRoot(scratchPath),
-       projectPath = projectPath == null ? null : _absoluteRoot(projectPath);
+       projectPath = projectPath == null ? null : _absoluteRoot(projectPath),
+       _stdin = stdinBytes == null ? null : _RunStdin(stdinBytes);
 
   final String scratchPath;
   final String? projectPath;
   final SendPort output;
+  final _RunStdin? _stdin;
+
+  /// Descendants inherit the ceiling and output, never the root input bytes.
+  OfflineHostPolicy forDescendant() => OfflineHostPolicy(
+    scratchPath: scratchPath,
+    projectPath: projectPath,
+    output: output,
+    stdinBytes: _stdin == null ? null : const [],
+  );
 
   static final Object _zoneKey = Object();
 
@@ -182,9 +194,11 @@ final class _OfflineIOOverrides extends IOOverrides {
       super.fseGetTypeSync(_absolute(path), followLinks);
 
   @override
-  Stdin get stdin => throw UnsupportedError(
-    'Standard input is unavailable in offline execution.',
-  );
+  Stdin get stdin =>
+      policy._stdin ??
+      (throw UnsupportedError(
+        'Standard input is unavailable in offline execution.',
+      ));
 
   @override
   Stdout get stdout => _stdout;
@@ -198,6 +212,95 @@ final class _OfflineIOOverrides extends IOOverrides {
       'Exiting the host process is unavailable in offline execution.',
     );
   }
+}
+
+/// One finite, single-subscription byte source shared by every policy entry.
+class _RunStdin extends Stream<List<int>> implements Stdin {
+  _RunStdin(List<int> bytes) : _bytes = List<int>.unmodifiable(bytes) {
+    if (_bytes.length > 4096 || _bytes.any((byte) => byte <= 0 || byte > 255)) {
+      throw ArgumentError.value(
+        bytes,
+        'stdinBytes',
+        'Expected at most 4096 non-NUL bytes in the range 0..255',
+      );
+    }
+    utf8.decode(_bytes);
+  }
+
+  final List<int> _bytes;
+  int _offset = 0;
+  late final Stream<List<int>> _stream = _remaining();
+
+  Stream<List<int>> _remaining() async* {
+    if (_offset < _bytes.length) {
+      final remaining = _bytes.sublist(_offset);
+      _offset = _bytes.length;
+      yield remaining;
+    }
+  }
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  int readByteSync() => _offset < _bytes.length ? _bytes[_offset++] : -1;
+
+  @override
+  String? readLineSync({
+    Encoding encoding = systemEncoding,
+    bool retainNewlines = false,
+  }) {
+    if (_offset == _bytes.length) return null;
+    final start = _offset;
+    while (_offset < _bytes.length && _bytes[_offset] != 10) {
+      _offset++;
+    }
+    var end = _offset;
+    if (_offset < _bytes.length) {
+      _offset++;
+      if (retainNewlines) {
+        end = _offset;
+      } else if (end > start && _bytes[end - 1] == 13) {
+        end--;
+      }
+    }
+    return encoding.decode(_bytes.sublist(start, end));
+  }
+
+  @override
+  bool get hasTerminal => false;
+
+  @override
+  bool get supportsAnsiEscapes => false;
+
+  @override
+  bool get echoMode => throw StdinException('No terminal is attached');
+
+  @override
+  set echoMode(bool value) => throw StdinException('No terminal is attached');
+
+  @override
+  bool get echoNewlineMode => throw StdinException('No terminal is attached');
+
+  @override
+  set echoNewlineMode(bool value) =>
+      throw StdinException('No terminal is attached');
+
+  @override
+  bool get lineMode => throw StdinException('No terminal is attached');
+
+  @override
+  set lineMode(bool value) => throw StdinException('No terminal is attached');
 }
 
 /// A run-owned stream. Closing or configuring it never changes the host stream.
