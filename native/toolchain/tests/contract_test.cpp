@@ -17,11 +17,146 @@ std::string replace(std::string value, const std::string& from, const std::strin
   value.replace(position, from.size(), to);
   return value;
 }
+std::string package_request_json(const std::string& package_json) {
+  return replace(request(), "\"packageName\":\"com.azurekiln.qfli.dart.toolchain\"",
+      "\"packageName\":" + package_json);
+}
+std::string package_request(const std::string& package) {
+  return package_request_json(json_quote(package));
+}
+std::string unicode_spelling(std::string_view value) {
+  constexpr char digits[] = "0123456789abcdef";
+  std::string result = "\"";
+  for (const char raw : value) {
+    const auto byte = static_cast<unsigned char>(raw);
+    result += "\\u00";
+    result += digits[byte >> 4U];
+    result += digits[byte & 0xfU];
+  }
+  return result + '"';
+}
+void package_contracts() {
+  const auto baseline = parse_action_request(request());
+  const auto baseline_lease = lease_json(baseline.request.lease);
+  for (const auto& package : {"a.b", "A.B0_", "com.Example_tool.V2", "a.class",
+                            "com.azurekiln.qfli.cpp.toolchain",
+                            "com.azurekiln.qfli.dart.toolchain",
+                            "com.azurekiln.qfli.go.toolchain",
+                            "com.azurekiln.qfli.java.toolchain",
+                            "com.azurekiln.qfli.json.toolchain",
+                            "com.azurekiln.qfli.script.toolchain",
+                            "com.azurekiln.qfli.note.toolchain",
+                            "com.azurekiln.qfli.pyflow.toolchain",
+                            "com.azurekiln.qfli.rust.toolchain",
+                            "com.azurekiln.qfli.sql.toolchain",
+                            "com.azurekiln.qfli.web.toolchain",
+                            "outside.Catalog"}) {
+    const auto parsed = parse_action_request(package_request(package));
+    require(parsed.correlated && parsed.ok && parsed.request.lease.package_name == package,
+            "ASCII dotted package grammar accepts and preserves exact identity");
+    require(lease_json(parsed.request.lease) == replace(baseline_lease,
+        json_quote(baseline.request.lease.package_name), json_quote(package)),
+        "lease serialization echoes the exact package and other lease fields");
+  }
+  for (const std::size_t size : {3U, 201U, 222U, 223U}) {
+    const std::string package = "a." + std::string(size - 2, 'a');
+    require(package.size() == size, "boundary package decoded byte length");
+    const auto literal = parse_action_request(package_request(package));
+    const auto escaped = parse_action_request(package_request_json(unicode_spelling(package)));
+    require(literal.correlated && literal.ok && literal.request.lease.package_name == package,
+            "3, 201, 222 and 223-byte package names pass the lease boundary");
+    require(escaped.correlated && escaped.ok && escaped.request.lease.package_name == package &&
+            lease_json(escaped.request.lease) == lease_json(literal.request.lease),
+            "all-Unicode-escaped spelling counts decoded bytes and preserves lease identity");
+  }
+  for (const std::size_t size : {224U, 256U}) {
+    const std::string package = "a." + std::string(size - 2, 'a');
+    const auto literal = parse_action_request(package_request(package));
+    const auto escaped = parse_action_request(package_request_json(unicode_spelling(package)));
+    require(!literal.correlated && !literal.ok && !escaped.correlated && !escaped.ok,
+            "224 and 256 decoded package bytes reject before correlation without truncation");
+  }
+  for (const auto& package : {"", "a", "ab", "android", ".a", "a.", "a..b", ".", "..",
+                            "1a.b", "_a.b", "a.1b", "a._b", "a.$b",
+                            "a.b-c", "a.b+c", "a/b", "a\\b", "a:b", "a.\"b",
+                            "a.%62", "a.b.", "a..b.c", "a.b c"}) {
+    const auto parsed = parse_action_request(package_request(package));
+    require(!parsed.correlated && !parsed.ok,
+            "invalid package segment or punctuation rejects before correlation");
+  }
+  for (unsigned int byte = 0; byte <= 0x7fU; ++byte) {
+    if (byte > 0x20U && byte != 0x7fU) continue;
+    const std::string control(1, static_cast<char>(byte));
+    for (const auto& package : {control + "a.b", "a." + control + "b", "a.b" + control}) {
+      const auto parsed = parse_action_request(package_request(package));
+      require(!parsed.correlated && !parsed.ok,
+              "all ASCII controls, spaces and DEL reject at every package position");
+    }
+  }
+  for (const auto& spelling : {R"("a.b\r\n")", R"("a.\u0000b")", R"("a.\u0020b")",
+                              R"("a.\u0009b")", R"("a.b\u000d")", R"("a.b\u000a")",
+                              R"("a\u002fb")", R"("a\u005cb")"}) {
+    const auto parsed = parse_action_request(package_request_json(spelling));
+    require(!parsed.correlated && !parsed.ok,
+            "JSON escapes cannot bypass the complete decoded package grammar");
+  }
+  for (const auto& package : {"\xc3\xa9.b", "a.\xe4\xb8\xad", "\xef\xbc\xa1.b",
+                            "a\xef\xbc\x8e" "b", "a.\xe2\x80\xa8", "a.\xe2\x80\xa9",
+                            "a.\xf0\x9f\x98\x80"}) {
+    const auto parsed = parse_action_request(package_request(package));
+    require(!parsed.correlated && !parsed.ok, "non-ASCII package bytes reject before correlation");
+  }
+  for (const auto& spelling : {R"("\u00e9.b")", R"("a.\u4e2d")", R"("\uff21.b")",
+                              R"("a\uff0eb")", R"("a.\u2028")", R"("a.\u2029")",
+                              R"("a.\ud83d\ude00")"}) {
+    const auto parsed = parse_action_request(package_request_json(spelling));
+    require(!parsed.correlated && !parsed.ok, "escaped Unicode remains outside package grammar");
+  }
+  for (const auto& spelling : {"null", "1", "true", "[]", "{}"}) {
+    const auto parsed = parse_action_request(package_request_json(spelling));
+    require(!parsed.correlated && !parsed.ok, "packageName must be a JSON string");
+  }
+  const auto missing = parse_action_request(replace(request(),
+      "\"packageName\":\"com.azurekiln.qfli.dart.toolchain\",", ""));
+  require(!missing.correlated && !missing.ok, "missing packageName rejects before correlation");
+  for (const auto& duplicate_key : {R"("packageName")", R"("\u0070ackageName")"}) {
+    const auto duplicate = parse_action_request(replace(request(), "\"packageName\":",
+        std::string(duplicate_key) + ":\"a.b\",\"packageName\":"));
+    require(!duplicate.correlated && !duplicate.ok,
+            "duplicate decoded packageName keys reject before correlation");
+  }
+  const auto lower = parse_action_request(package_request("a.b"));
+  const auto upper = parse_action_request(package_request("a.B"));
+  const auto escaped = parse_action_request(package_request_json(R"("\u0061\u002eb")"));
+  require(lower.correlated && lower.ok && upper.correlated && upper.ok &&
+          lower.request.lease.package_name != upper.request.lease.package_name,
+          "package case variants remain distinct identities");
+  require(escaped.correlated && escaped.ok &&
+          lease_json(escaped.request.lease) == lease_json(lower.request.lease),
+          "equivalent literal and escaped package spelling echo the identical decoded lease");
+  const std::string other_package = "com.azurekiln.qfli.sql.toolchain";
+  const auto other_request = package_request(other_package);
+  const auto action = parse_action_request(replace(other_request, "\"run\"", "\"query\""));
+  require(action.correlated && !action.ok && action.error == "unsupported_action" &&
+          action.request.lease.package_name == other_package,
+          "valid different lease preserves later unsupported_action semantics");
+  const auto language = parse_action_request(replace(other_request,
+      "\"language\":\"dart\"", "\"language\":\"sql\""));
+  require(language.correlated && !language.ok && language.error == "unsupported_language" &&
+          language.request.lease.package_name == other_package,
+          "valid different lease preserves later unsupported_language semantics");
+  const auto entry = parse_action_request(replace(other_request,
+      "\"entry\":\"main.dart\"", "\"entry\":\"../main.dart\""));
+  require(entry.correlated && !entry.ok && entry.error == "bad_request" &&
+          entry.request.lease.package_name == other_package,
+          "valid different lease preserves later path bad_request semantics");
+}
 }  // namespace
 int main() {
   using namespace qfli::toolchain;
   const auto valid = parse_action_request(request());
   require(valid.ok && valid.correlated, "valid request");
+  package_contracts();
   require(!valid.request.stdin_present, "explicit false stdin");
   require(valid.request.lease.long_version_code == "1", "version remains string");
   const auto max_version = parse_action_request(replace(request(), "\"longVersionCode\":\"1\"",

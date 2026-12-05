@@ -23,17 +23,18 @@ component-by-component without following symbolic links.
 ## Request parsing and correlation
 
 The request parser follows the frozen Android boundary in
-`research/amendment2/design.md` (Next `9e74ae678acf87573700161c38bc83e4aa09334f`).
+`research/amendment5/design.md` (Next `67b384e0be946af43796852ceb920f15ee0b5c42`).
 
 - Syntax first. The parser accepts legal RFC 8259 JSON number tokens and keeps
 their exact source spelling, with no floating-point conversion, rounding,
 truncation or string coercion. Malformed numbers, `NaN`, `Infinity`, invalid
 UTF-8 and duplicate decoded keys stay syntax failures.
-- Correlation second. The closed envelope, closed lease, exact package name,
-canonical lease ABI and canonical `longVersionCode` must all match before
+- Correlation second. The closed envelope, closed lease, decoded package syntax,
+canonical lease ABI and canonical `longVersionCode` must all validate before
 `accepted`. Missing or wrong-type protocol/sessionId/lease fields reject
 pre-accept too, including the compiled-ABI match. Those rejections emit no
-stdout, one fixed diagnostic on raw stderr and exit 2.
+stdout, one fixed diagnostic on raw stderr (at most 4096 bytes including LF)
+and exit 2, with no action side effect.
 - Semantics third. Once correlation succeeds, `accepted` is emitted before any
 side effect. Missing or wrong-type semantic fields, fractional or exponent
 `timeoutMs` tokens (`1000.5`, `1000.0`, `1e3`), out-of-range budgets, path,
@@ -46,6 +47,28 @@ A NUL inside a correlation field (protocol, sessionId, lease keys or values)
 fails correlation pre-accept. `toolchain/capabilities.json` canonicalization is
 a separate grammar: its Python parser rejects floats, NUL and invalid Unicode
 for the whole document.
+
+### packageName
+
+Request and echoed lease package names must match the complete decoded grammar
+`[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+` and contain 3..223 UTF-8
+bytes. Decode JSON escapes before checking and counting. Require at least two
+nonempty segments, each starting with an ASCII letter and continuing with ASCII
+letters, digits or underscore. Preserve case and the exact decoded value. No
+keyword blacklist, DNS-label limit or separate per-segment limit applies. No
+trimming, normalization, URI decoding, suffix insertion or truncation applies.
+Controls (including trailing CR/LF), spaces, DEL, non-ASCII and punctuation
+outside the grammar reject before `accepted`. Missing and wrong-type names
+also reject under the closed lease.
+
+A syntactically valid different package passes this gate and its complete lease
+is echoed exactly in `accepted`. Catalog admission, host-app exclusion and
+installed-package/snapshot identity checks belong to Next before launch. A
+different first `accepted` lease from the host's registered expected lease is a
+host/Core `protocol_error` with cleanup. Language, action and other semantic
+failures remain correlated errors after `accepted`; package syntax authorizes
+no operation. This 223-byte protocol limit leaves the separate 200-character
+release `testApk.applicationId` record limit unchanged.
 
 ### longVersionCode
 
@@ -99,10 +122,12 @@ real-runtime/device gate.
 
 `native/toolchain/tests/contract_test.cpp` runs as `ctest` target
 `qfli_toolchain_contract_test` on a hosted Linux runner. It covers the request
-number modes, escaped-NUL correlation versus semantic split, canonical
-`longVersionCode` bounds, entry byte/component rules, path rejection, UTF-8
-decoding and the raw VM argument builders. Hosted black-box driver cases under
-`test/toolchain/` cover the same boundary through the built executables.
+number modes, escaped-NUL correlation versus semantic split, A46 decoded package
+grammar and byte bounds (including fully escaped names), exact lease identity
+and semantic errors for valid different packages, canonical `longVersionCode`
+bounds, entry byte/component rules, path rejection, UTF-8 decoding and the raw
+VM argument builders. Hosted black-box driver cases under `test/toolchain/`
+cover the same boundary through the built executables.
 
 ## Open release blockers
 

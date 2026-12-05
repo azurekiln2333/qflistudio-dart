@@ -23,6 +23,27 @@ bool hex(std::string_view value, std::size_t size) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
   });
 }
+// Check the complete decoded package string: ASCII letter-leading dotted
+// segments, at least two segments and 3..223 UTF-8 bytes. Catalog and installed
+// package identity checks belong to Next before launch, not this syntax gate.
+bool lease_package(std::string_view value) {
+  if (value.size() < 3 || value.size() > 223) return false;
+  bool segment_start = true;
+  bool dotted = false;
+  for (const char ch : value) {
+    const bool letter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    if (segment_start) {
+      if (!letter) return false;
+      segment_start = false;
+    } else if (ch == '.') {
+      segment_start = true;
+      dotted = true;
+    } else if (!letter && (ch < '0' || ch > '9') && ch != '_') {
+      return false;
+    }
+  }
+  return dotted && !segment_start;
+}
 // Canonical positive decimal-string longVersionCode: ^[1-9][0-9]{0,18}$ with a
 // numerical value at most 9223372036854775807. Zero, leading zero, sign,
 // whitespace, decimal point, exponent and overflow are invalid lease values.
@@ -96,7 +117,7 @@ RequestParseResult parse_action_request(std::string_view input) {
   const auto* ver = text(*lease, "longVersionCode");
   const auto* abi = text(*lease, "abi");
   const auto* hash = text(*lease, "manifestSha256");
-  if (package == nullptr || *package != "com.azurekiln.qfli.dart.toolchain" ||
+  if (package == nullptr || !lease_package(*package) ||
       ver == nullptr || !toolchain_version(*ver) || abi == nullptr ||
       (*abi != "arm64-v8a" && *abi != "x86_64") || hash == nullptr || !hex(*hash, 64)) return result;
   result.correlated = true;
