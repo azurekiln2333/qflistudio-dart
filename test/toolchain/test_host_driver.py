@@ -374,6 +374,114 @@ class HostDriverIntegrationTests(unittest.TestCase):
         self.assertEqual(events[0]["lease"], request["lease"])
         self.assertEqual(events[-1]["event"], "done")
 
+    def test_action_accepts_generic_lease_packages_and_echoes_exact_identity(self) -> None:
+        self.write_program("main.dart", "OUT:package-ok\n")
+        for package in ("a.b", "A.B0_", "a.class", "a." + "b" * 221,
+                        "com.azurekiln.qfli.sql.toolchain"):
+            with self.subTest(packageName=package):
+                request = self.make_request()
+                request["lease"]["packageName"] = package
+                completed = self.invoke_action(request)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(completed.stderr, b"")
+                events = decode_events(completed.stdout)
+                self.assertEqual(events[0]["lease"], request["lease"])
+                self.assertEqual([event["event"] for event in events
+                                  if event["event"] != "stdout"], ["accepted", "done"])
+                self.assertEqual("".join(event["text"] for event in events
+                                         if event["event"] == "stdout"), "package-ok")
+                self.assertEqual(events[-1]["exitCode"], 0)
+
+    def test_action_applies_package_length_after_json_escape_decoding(self) -> None:
+        self.write_program("main.dart", "OUT:package-ok\n")
+        package = "a." + "b" * 221
+        self.assertEqual(len(package.encode("utf-8")), 223)
+        for escaped, value in ((False, package), (True, package), (True, package + "b")):
+            with self.subTest(escaped=escaped, decodedBytes=len(value)):
+                request = self.make_request()
+                request["lease"]["packageName"] = value
+                spelling = ('"' + "".join(f"\\u{ord(char):04x}" for char in value) + '"'
+                            if escaped else json.dumps(value))
+                lease = raw_request_json(request["lease"], raw_values={"packageName": spelling})
+                raw = raw_request_json(request, raw_values={"lease": lease})
+                output_before = sorted(self.output.iterdir())
+                completed = self.invoke_action(raw)
+                if len(value) == 224:
+                    self.assert_preaccept_rejection(completed)
+                    self.assertEqual(completed.stderr, b"qfli toolchain: request rejected\n")
+                    self.assertEqual(sorted(self.output.iterdir()), output_before)
+                    continue
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(completed.stderr, b"")
+                events = decode_events(completed.stdout)
+                self.assertEqual(events[0]["lease"], request["lease"])
+                self.assertEqual([event["event"] for event in events
+                                  if event["event"] != "stdout"], ["accepted", "done"])
+                self.assertEqual("".join(event["text"] for event in events
+                                         if event["event"] == "stdout"), "package-ok")
+                self.assertEqual(events[-1]["exitCode"], 0)
+
+    def test_action_rejects_malformed_and_missing_lease_packages_preaccept(self) -> None:
+        self.write_program("main.dart", "OUT:must-not-run\n")
+        values = ("", "a", "ab", "android", ".a", "a.", "a..b", ".", "..",
+                  "1a.b", "_a.b", "a.1b", "a._b", "a.$b", "a.b-c", "a.b+c",
+                  "a/b", "a\\b", "a:b", 'a."b', " a.b", "a.b ", "a. b",
+                  "a.b\n", "a.b\r\n", "a.\x00b", "a.\x7fb", "a.\tb", "a.\rb",
+                  "é.b", "a.中", "ａ.b", "a．b", "a.\u2028b", "a.\u2029b", "a.😀",
+                  None, 1, True, [], {})
+        request = self.make_request()
+        output_before = sorted(self.output.iterdir())
+        for value in values:
+            with self.subTest(packageName=value):
+                lease = raw_request_json(
+                    request["lease"], raw_values={"packageName": json.dumps(value, ensure_ascii=False)})
+                raw = raw_request_json(request, raw_values={"lease": lease})
+                completed = self.invoke_action(raw)
+                self.assert_preaccept_rejection(completed)
+                self.assertEqual(completed.stderr, b"qfli toolchain: request rejected\n")
+                self.assertEqual(sorted(self.output.iterdir()), output_before)
+        with self.subTest(packageName="missing"):
+            lease = raw_request_json(request["lease"], omitted=("packageName",))
+            completed = self.invoke_action(raw_request_json(request, raw_values={"lease": lease}))
+            self.assert_preaccept_rejection(completed)
+            self.assertEqual(completed.stderr, b"qfli toolchain: request rejected\n")
+            self.assertEqual(sorted(self.output.iterdir()), output_before)
+
+    def test_action_rejects_duplicate_decoded_package_keys_preaccept(self) -> None:
+        self.write_program("main.dart", "OUT:must-not-run\n")
+        request = self.make_request()
+        request["lease"]["packageName"] = "a.b"
+        lease = raw_request_json(request["lease"])
+        output_before = sorted(self.output.iterdir())
+        for key in (b'"packageName"', b'"pack\\u0061geName"'):
+            with self.subTest(key=key):
+                duplicate = lease[:-1] + b',' + key + b':"a.b"}'
+                raw = raw_request_json(request, raw_values={"lease": duplicate})
+                completed = self.invoke_action(raw)
+                self.assert_preaccept_rejection(completed)
+                self.assertEqual(completed.stderr, b"qfli toolchain: request rejected\n")
+                self.assertEqual(sorted(self.output.iterdir()), output_before)
+
+    def test_action_preserves_package_case_before_correlated_semantic_errors(self) -> None:
+        self.write_program("main.dart", "OUT:must-not-run\n")
+        output_before = sorted(self.output.iterdir())
+        for package in ("a.B", "a.b", "com.azurekiln.qfli.sql.toolchain"):
+            for field, value, code in (("language", "sql", "unsupported_language"),
+                                       ("action", "query", "unsupported_action")):
+                with self.subTest(packageName=package, field=field):
+                    request = self.make_request()
+                    request["lease"]["packageName"] = package
+                    request[field] = value
+                    completed = self.invoke_action(request)
+                    self.assertEqual(completed.returncode, 2)
+                    self.assertEqual(completed.stderr, b"")
+                    events = decode_events(completed.stdout)
+                    self.assertEqual([event["event"] for event in events], ["accepted", "error"])
+                    self.assertEqual(events[0]["lease"], request["lease"])
+                    self.assertEqual(events[-1]["code"], code)
+                    self.assertEqual(events[-1]["exitCode"], 2)
+                    self.assertEqual(sorted(self.output.iterdir()), output_before)
+
     def test_action_enforces_entry_utf8_byte_limit_and_rejects_controls_and_escaped_nul(self) -> None:
         exact_limit_name = ("é" * 117) + "a.dart"
         self.assertLess(len(exact_limit_name), 240)
