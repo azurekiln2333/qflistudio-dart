@@ -36,3 +36,25 @@ dependency-service rate limiting; final APK inspection and runtime were not
 reached. The next source push will regenerate the same-attempt Core outputs
 and rerun the complete workflow. No dependency, repository or verifier changes
 are justified by that failure.
+
+## Finite-input hosted diagnostic
+
+Exact source `7001c6ec6393e54cbf156311338b4fcc08ca5134`, application run
+`47517201530`, attempt 1, failed Linux job `145665307117` in the host suite.
+The log at 12:20:47 UTC reports the descendant/grandchild EOF case at
+`test/portable_dart_runtime_test.dart:308`: four output lines were expected,
+but the actual list was empty. The first output assertion hid the collected
+runtime stderr and exit status. The suite ended with 239 passed, one failed
+and three skipped. This is a concrete failed behavioral test, not an accepted
+finite-input implementation.
+
+The diagnostic-only follow-up checks the existing stderr and exit assertions
+before the unchanged output assertion. It preserves the program, expected
+output and production code. The next hosted run must expose the runtime cause
+before a production correction is selected.
+
+The same application's Core producer `145665306850` and host boundaries
+`145665307047` passed. Universal extension job `145669523355` again failed
+dependency resolution with Maven Central HTTP 429. Package/runtime acceptance
+is still absent for this source. A new source push reruns the entire workflow,
+including its same-run/attempt capability producer.

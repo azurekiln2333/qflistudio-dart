@@ -305,9 +305,9 @@ Future<void> main() async {
         stdinBytes: utf8.encode('root only\n'),
       ),
     );
-    expect(result.output, ['-1|-1|0', '-1', 'root only', '-1']);
     expect(result.errors, isEmpty);
     expect(result.code, 0);
+    expect(result.output, ['-1|-1|0', '-1', 'root only', '-1']);
   });
 
   test('parser and runtime errors cannot become a clean run', () async {
