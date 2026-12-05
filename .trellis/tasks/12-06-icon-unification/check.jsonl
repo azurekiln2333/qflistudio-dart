@@ -1,0 +1,4 @@
+{"file":".trellis/tasks/12-06-icon-unification/research/icon-contract.md","reason":"Assert every generated icon size, colour type, opacity rule and ICO frame"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Analyzer, test and CI gates for the new fixture test"}
+{"file":".trellis/spec/backend/release-artifacts.md","reason":"Preserve package identity and exact-SHA evidence rules"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"Confirm the asset path contract is unchanged"}
