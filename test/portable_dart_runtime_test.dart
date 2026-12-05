@@ -20,12 +20,18 @@ void main() {
     if (project.existsSync()) project.deleteSync(recursive: true);
   });
 
-  Future<PortableDartRun> start(String source) => startPortableDart(
+  Future<PortableDartRun> start(
+    String source, {
+    List<String> argv = const [],
+    List<int>? stdinBytes,
+  }) => startPortableDart(
     packages: {
       'test': {'main.dart': source},
     },
     entryUri: 'package:test/main.dart',
     projectPath: project.path,
+    argv: argv,
+    stdinBytes: stdinBytes,
   );
 
   Future<({List<String> output, List<String> errors, int code})> collect(
@@ -81,6 +87,253 @@ Future<void> main(List<String> args) async {
       expect(result.code, 0);
     },
   );
+
+  test('argv keeps Unicode and empty values in main', () async {
+    final arguments = ['你好', '😀', '', 'tail', ''];
+    final result = await collect(
+      await start(
+        '''
+import 'dart:convert';
+void main(List<String> args) {
+  print(jsonEncode(args));
+  args.add('local');
+  print(args.last);
+}
+''',
+        argv: arguments,
+      ),
+    );
+    expect(result.output, [jsonEncode(arguments), 'local']);
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+    expect(arguments, ['你好', '😀', '', 'tail', '']);
+
+    final noArguments = await collect(
+      await start("void main() { print('no args'); }", argv: arguments),
+    );
+    expect(noArguments.output, ['no args']);
+    expect(noArguments.errors, isEmpty);
+    expect(noArguments.code, 0);
+  });
+
+  test('argv and input snapshots precede asynchronous work', () async {
+    final arguments = ['before', ''];
+    final input = utf8.encode('你好\r\n');
+    final pending = start(
+      r'''
+import 'dart:convert';
+import 'dart:io';
+void main(List<String> args) {
+  print(jsonEncode(args));
+  print(stdin.readLineSync(encoding: utf8));
+  print(stdin.readByteSync());
+}
+''',
+      argv: arguments,
+      stdinBytes: input,
+    );
+    arguments[0] = 'after';
+    arguments.add('added');
+    input.fillRange(0, input.length, 120);
+    final result = await collect(await pending);
+    expect(result.output, ['["before",""]', '你好', '-1']);
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+  });
+
+  test('argv and input accept exact byte and count limits', () async {
+    final argument = '${List.filled(1365, '你').join()}a';
+    final result = await collect(
+      await start(
+        r'''
+import 'dart:convert';
+import 'dart:io';
+void main(List<String> args) {
+  print(args.length);
+  print(utf8.encode(args.first).length);
+  print(stdin.readLineSync(encoding: utf8)!.length);
+}
+''',
+        argv: List.filled(4, argument),
+        stdinBytes: List.filled(4096, 120),
+      ),
+    );
+    expect(result.output, ['4', '4096', '4096']);
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+    final count = await collect(
+      await start(
+        'void main(List<String> args) { print(args.length); }',
+        argv: List.filled(64, ''),
+      ),
+    );
+    expect(count.output, ['64']);
+    expect(count.errors, isEmpty);
+    expect(count.code, 0);
+  });
+
+  test('argv rejects bounds and NUL before resolving paths', () async {
+    for (final arguments in [
+      List.filled(65, ''),
+      [List.filled(4097, 'x').join()],
+      [List.filled(1366, '你').join()],
+      [...List.filled(4, List.filled(4096, 'x').join()), 'x'],
+      ['before\u0000after'],
+    ]) {
+      await expectLater(
+        startPortableDart(
+          packages: const {'test': {'main.dart': 'void main() {}'}},
+          entryUri: 'package:test/main.dart',
+          projectPath: p.join(project.path, 'missing'),
+          argv: arguments,
+        ),
+        throwsArgumentError,
+      );
+    }
+    await expectLater(
+      start('void main() {}', argv: <Object>['valid', 7].cast<String>()),
+      throwsA(isA<TypeError>()),
+    );
+  });
+
+  test('invalid finite input rejects bytes and malformed UTF8', () async {
+    for (final input in [
+      List.filled(4097, 120),
+      [0],
+      [-1],
+      [256],
+    ]) {
+      await expectLater(
+        start('void main() {}', stdinBytes: input),
+        throwsArgumentError,
+      );
+    }
+    for (final input in [
+      [0xC0, 0xAF],
+      [0xE4, 0xBD],
+      [0xED, 0xA0, 0x80],
+      [0xF4, 0x90, 0x80, 0x80],
+    ]) {
+      await expectLater(
+        start('void main() {}', stdinBytes: input),
+        throwsFormatException,
+      );
+    }
+    await expectLater(
+      start('void main() {}', stdinBytes: <Object>[1, 'two'].cast<int>()),
+      throwsA(isA<TypeError>()),
+    );
+  });
+
+  test('empty input reaches EOF with one subscription', () async {
+    final result = await collect(
+      await start(
+        r'''
+import 'dart:io';
+Future<void> main() async {
+  print(stdin.readByteSync());
+  print(stdin.readLineSync());
+  print((await stdin.toList()).length);
+  try { await stdin.toList(); } catch (_) { print('single listener'); }
+}
+''',
+        stdinBytes: [],
+      ),
+    );
+    expect(result.output, ['-1', 'null', '0', 'single listener']);
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+  });
+
+  test('finite input shares byte, line and stream consumption', () async {
+    final result = await collect(
+      await start(
+        r'''
+import 'dart:convert';
+import 'dart:io';
+Future<void> main() async {
+  print(stdin.readByteSync());
+  print(stdin.readLineSync(encoding: utf8));
+  print(stdin.readLineSync(encoding: utf8));
+  print(jsonEncode(stdin.readLineSync(encoding: utf8, retainNewlines: true)));
+  final bytes = await stdin.expand((chunk) => chunk).toList();
+  print(utf8.decode(bytes));
+  print(stdin.readByteSync());
+  print(stdin.readLineSync());
+}
+''',
+        stdinBytes: utf8.encode('!你好\r\n\nkeep\r\ntail😀'),
+      ),
+    );
+    expect(result.output, [
+      '33',
+      '你好',
+      '',
+      jsonEncode('keep\r\n'),
+      'tail😀',
+      '-1',
+      'null',
+    ]);
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+  });
+
+  test('descendants and grandchildren read EOF before root input', () async {
+    final result = await collect(
+      await start(
+        r'''
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+Future<void> child(SendPort reply) async {
+  final first = stdin.readByteSync();
+  final grandchild = await Isolate.run(() async {
+    return '${stdin.readByteSync()}|${(await stdin.toList()).length}';
+  });
+  reply.send('$first|$grandchild');
+}
+Future<void> main() async {
+  final reply = ReceivePort();
+  await Isolate.spawn(child, reply.sendPort);
+  print(await reply.first);
+  reply.close();
+  print(await Isolate.run(() => stdin.readByteSync()));
+  print(stdin.readLineSync(encoding: utf8));
+  print(stdin.readByteSync());
+}
+''',
+        stdinBytes: utf8.encode('root only\n'),
+      ),
+    );
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+    expect(result.output, ['-1|-1|0', '-1', 'root only', '-1']);
+  });
+
+  test('descendants and grandchildren keep omitted input denied', () async {
+    final result = await collect(
+      await start(r'''
+import 'dart:io';
+import 'dart:isolate';
+bool inputDenied() {
+  try { stdin.readByteSync(); return false; }
+  catch (error) {
+    return error.toString().contains('Standard input is unavailable in offline execution.');
+  }
+}
+Future<void> main() async {
+  print(await Isolate.run(inputDenied));
+  print(await Isolate.run(() async {
+    return await Isolate.run(inputDenied);
+  }));
+  print(inputDenied());
+}
+'''),
+    );
+    expect(result.errors, isEmpty);
+    expect(result.code, 0);
+    expect(result.output, ['true', 'true', 'true']);
+  });
 
   test('parser and runtime errors cannot become a clean run', () async {
     for (final (source, expectedCode) in [

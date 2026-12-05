@@ -18,7 +18,7 @@ $libraries = [Collections.Generic.List[object]]::new()
 $data = [Collections.Generic.List[IO.FileInfo]]::new()
 $digests = [Collections.Generic.List[string]]::new()
 $names = @{}
-foreach ($file in Get-ChildItem -LiteralPath $Sdk -Recurse -File | Sort-Object FullName) {
+foreach ($file in Get-ChildItem -LiteralPath $Sdk -Recurse -File -Force | Sort-Object FullName) {
     if ($file.Name.EndsWith('.sym')) { continue }
     $relative = [IO.Path]::GetRelativePath($Sdk, $file.FullName).Replace('\', '/')
     $bytes = [IO.File]::ReadAllBytes($file.FullName)

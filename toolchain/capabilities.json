@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "protocol": "qfli-toolchain/1",
+  "revision": 1,
+  "language": "dart",
+  "languages": ["dart"],
+  "platforms": {
+    "android": {
+      "actions": [
+        {
+          "action": "compile",
+          "languages": ["dart"],
+          "engine": "dart-3.13.5",
+          "mode": "artifact",
+          "inputs": ["source"],
+          "outputs": ["dart-kernel"],
+          "acceptedExtensions": [".dart"],
+          "stdinPolicy": "none",
+          "commands": ["dart"]
+        },
+        {
+          "action": "run",
+          "languages": ["dart"],
+          "engine": "dart-3.13.5",
+          "mode": "vm",
+          "inputs": ["source", "dart-kernel"],
+          "outputs": [],
+          "acceptedExtensions": [".dart", ".dill"],
+          "stdinPolicy": "request-only",
+          "commands": ["dart"]
+        }
+      ],
+      "commands": {
+        "dart": {"file": "libqfli_dart_command.so", "kind": "pie"}
+      },
+      "delivery": "jsonl",
+      "presentation": "caller",
+      "nestedPath": false
+    },
+    "ohos": {
+      "actions": [
+        {
+          "action": "run",
+          "languages": ["dart"],
+          "engine": "portable-dart",
+          "mode": "source-interpreter",
+          "inputs": ["source"],
+          "outputs": [],
+          "acceptedExtensions": [".dart"],
+          "stdinPolicy": "request-only",
+          "commands": []
+        }
+      ],
+      "commands": {},
+      "delivery": "final",
+      "presentation": "receiver",
+      "nestedPath": false
+    }
+  }
+}

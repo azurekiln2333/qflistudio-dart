@@ -19,9 +19,17 @@ on:
       - windows/**
       - linux/**
       - native/dart-sdk/**
+      - native/toolchain/**
+      - toolchain/**
+      - .github/release-artifacts.json
 
 permissions:
   contents: read
+
+# Superseded PR revisions cannot satisfy the exact-head merge gate.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -57,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: azurekiln2333/qflistudio-core
-          ref: 8e031313ffc8d531c5a6b4d131f721f35da04c86
+          ref: 97cad7ed134f6f9f3f1dae00a1a4a51586b4a524
           path: qflistudio-core
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,7 +181,7 @@ jobs:
               digest = hashlib.file_digest(stream, 'sha256').hexdigest()
           (output / 'SHA256SUMS').write_text(f'{digest}  {target.name}\n')
           evidence = {'commit': os.environ['GITHUB_SHA'], 'runId': os.environ['GITHUB_RUN_ID'],
-                      'coreCommit': '8e031313ffc8d531c5a6b4d131f721f35da04c86',
+                      'coreCommit': '97cad7ed134f6f9f3f1dae00a1a4a51586b4a524',
                       'flutterCommit': '00b0c91f06209d9e4a41f71b7a512d6eb3b9c694',
                       'platform': platform, 'architecture': os.environ['CI_ARCH'],
                       'signing': 'ephemeral debug key' if platform == 'android' else 'unsigned',
@@ -236,3 +244,248 @@ jobs:
             if [ -n "$INSTALLER_URL" ]; then printf '[Download installer package](%s)\n\n' "$INSTALLER_URL"; fi
             printf 'Artifacts are retained for 30 days. See provenance.json for signing and validation scope.\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  toolchain-host:
+    name: Dart toolchain host boundaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the native host boundary tests
+        run: |
+          cmake -S native/toolchain -B "$RUNNER_TEMP/toolchain-host" \
+            -DCMAKE_BUILD_TYPE=Release -DQFLI_TOOLCHAIN_BUILD_TESTS=ON
+          cmake --build "$RUNNER_TEMP/toolchain-host" --parallel 2
+      - name: Test native request and command semantics
+        run: ctest --test-dir "$RUNNER_TEMP/toolchain-host" --output-on-failure
+      - name: Test host protocol fixtures and package boundaries
+        env:
+          QFLI_TOOLCHAIN_HOST_BUILD: ${{ runner.temp }}/toolchain-host
+        run: python3 -m unittest discover -s test/toolchain -p 'test_*.py' -v
+
+  toolchain-capabilities:
+    name: Generate capabilities with the accepted Core codec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: qfli_dart
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: qfli_dart
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: azurekiln2333/qflistudio-core
+          ref: 97cad7ed134f6f9f3f1dae00a1a4a51586b4a524
+          path: qflistudio-core
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: flutter/flutter
+          ref: 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694 # 3.41.9
+          path: flutter
+          persist-credentials: false
+      - name: Bootstrap the pinned Flutter toolchain
+        run: |
+          git -C ../flutter tag 3.41.9 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694
+          echo "$GITHUB_WORKSPACE/flutter/bin" >> "$GITHUB_PATH"
+          ../flutter/bin/flutter --version
+      - name: Prepare the accepted Core and resolve producer dependencies
+        run: |
+          python3 ../qflistudio-core/tool/ci/prepare_flutter_core.py --core-root ../qflistudio-core --sdk-root ../flutter --sdk-revision 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694 --flavor official --app-root .
+          flutter pub get
+      - name: Generate and check complete canonical capability bytes
+        run: |
+          set -euo pipefail
+          producer=(dart --packages="$GITHUB_WORKSPACE/qfli_dart/.dart_tool/package_config.json"
+            "$GITHUB_WORKSPACE/qflistudio-core/tool/interop/canonicalize_capabilities.dart"
+            --input "$GITHUB_WORKSPACE/qfli_dart/toolchain/capabilities.json"
+            --output "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.json"
+            --digest-output "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.sha256")
+          "${producer[@]}"
+          "${producer[@]}" --check
+      - name: Upload this run attempt's Core capability outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dart-toolchain-core-capabilities-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/toolchain-core-capabilities/capabilities.json
+            ${{ runner.temp }}/toolchain-core-capabilities/capabilities.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  toolchain-package:
+    name: Inspect and exercise the universal Dart extension
+    needs: [toolchain-host, toolchain-capabilities]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      TOOLCHAIN_NDK_VERSION: '29.0.14206865'
+      TOOLCHAIN_BUILD_TOOLS_VERSION: '36.0.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+        with:
+          gradle-version: '8.14'
+      - name: Select pinned Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platforms;android-36" "build-tools;$TOOLCHAIN_BUILD_TOOLS_VERSION" "ndk;$TOOLCHAIN_NDK_VERSION"
+          printf 'TOOLCHAIN_NDK=%s/ndk/%s\n' "$ANDROID_SDK_ROOT" "$TOOLCHAIN_NDK_VERSION" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          match = re.search(r'^version:\s*([0-9][A-Za-z0-9._-]*)\+([1-9][0-9]*)\s*$', Path('pubspec.yaml').read_text(), re.M)
+          if match is None:
+              raise SystemExit('pubspec.yaml needs a release version and positive build number')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write(f'TOOLCHAIN_VERSION={match[1]}\nTOOLCHAIN_VERSION_CODE={match[2]}\n')
+          PY
+      - name: Stage both locked Dart SDKs and compile real PIE adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a x86_64; do
+            input="$RUNNER_TEMP/toolchain-input-$abi"
+            sdk="$RUNNER_TEMP/toolchain-sdk-$abi"
+            build="$RUNNER_TEMP/toolchain-build-$abi"
+            bash native/dart-sdk/android/prepare_sdk.sh "$abi" "$input"
+            mkdir -p "$sdk"
+            tar -xf "$input/sdk.tar" -C "$sdk"
+            pwsh -File native/dart-sdk/android/stage.ps1 -Abi "$abi" -Sdk "$sdk"
+            cmake -S native/toolchain -B "$build" \
+              -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-29 \
+              -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+              -DCMAKE_BUILD_TYPE=Release -DQFLI_TOOLCHAIN_BUILD_TESTS=OFF
+            cmake --build "$build" --parallel 2
+            cmake --install "$build" --prefix "$GITHUB_WORKSPACE/native/build/android"
+          done
+      - name: Inspect locked SDK executable ELF metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a x86_64; do
+            "$TOOLCHAIN_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+              --file-header --program-headers --dynamic \
+              "native/build/android/jniLibs/$abi/libqfli_dart_bin_dart.so" \
+              "native/build/android/jniLibs/$abi/libqfli_dartvm.so" \
+              "native/build/android/jniLibs/$abi/libqfli_dart_bin_dartaotruntime.so"
+          done
+      - name: Download this run attempt's Core capability outputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dart-toolchain-core-capabilities-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/toolchain-core-capabilities
+      - name: Generate the complete two-ABI package inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tool/ci/package_android_toolchain.py prepare \
+            --canonical-capabilities "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.json" \
+            --capability-digest "$RUNNER_TEMP/toolchain-core-capabilities/capabilities.sha256" \
+            --sdk-stage native/build/android --native-stage native/build/android \
+            --strip-tool "$TOOLCHAIN_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+            --sdk-package "arm64-v8a=$RUNNER_TEMP/toolchain-input-arm64-v8a/package.deb" \
+            --sdk-package "x86_64=$RUNNER_TEMP/toolchain-input-x86_64/package.deb" \
+            --output "$RUNNER_TEMP/toolchain-prepared" \
+            --version "$TOOLCHAIN_VERSION" --version-code "$TOOLCHAIN_VERSION_CODE"
+      - name: Build the pure Android universal module
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          free -m
+          du -sh "$RUNNER_TEMP/toolchain-prepared" \
+            "$RUNNER_TEMP/toolchain-build-arm64-v8a" \
+            "$RUNNER_TEMP/toolchain-build-x86_64" \
+            "$GITHUB_WORKSPACE/native/build/android"
+          gradle --no-daemon --stacktrace --info -p android/toolchain \
+            -PqfliToolchainGenerated="$RUNNER_TEMP/toolchain-prepared" \
+            -PqfliToolchainVersion="$TOOLCHAIN_VERSION" \
+            -PqfliToolchainVersionCode="$TOOLCHAIN_VERSION_CODE" exportReleaseToolchainApk
+      - name: Inspect final APK bytes and alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer" manifest print \
+            android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk \
+            > "$RUNNER_TEMP/toolchain-compiled-manifest.txt"
+          test "$(wc -c < "$RUNNER_TEMP/toolchain-compiled-manifest.txt")" -le 65536
+          cat "$RUNNER_TEMP/toolchain-compiled-manifest.txt"
+          python3 tool/ci/package_android_toolchain.py verify \
+            --apk android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk \
+            --prepared "$RUNNER_TEMP/toolchain-prepared" \
+            --apkanalyzer "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer" \
+            --zipalign "$ANDROID_SDK_ROOT/build-tools/$TOOLCHAIN_BUILD_TOOLS_VERSION/zipalign" \
+            --report "$RUNNER_TEMP/toolchain-package-report.json"
+      - name: Preserve package inspection evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dart-toolchain-package-inspection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/toolchain-package-report.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Enable hosted KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle --timeout=30
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Exercise the real Android Dart SDK through both adapters
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          QFLI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          emulator-port: 5554
+          disable-linux-hw-accel: false
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: ${{ github.workspace }}
+          script: python3 tool/ci/android_toolchain_runtime.py --apk android/toolchain/build/outputs/qfli-toolchain/toolchain-release-unsigned.apk --prepared "$RUNNER_TEMP/toolchain-prepared" --output "$RUNNER_TEMP/android-dart-runtime"
+      - name: Preserve Android runtime diagnostic evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dart-toolchain-android-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-dart-runtime/android-runtime-report.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record the open integration gates
+        shell: bash
+        run: |
+          printf '%s\n' \
+            '## Dart extension package inspection' \
+            '' \
+            'Both ABIs and final APK bytes passed package checks.' \
+            'The real Android SDK passed source and source-free Kernel checks under shell UID 2000.' \
+            'The actual Next UID, signer, 16 KiB runtime, supervisor and Core receiver gates remain open.' \
+            'This preparation job does not publish a candidate or promote a final extension.' >> "$GITHUB_STEP_SUMMARY"

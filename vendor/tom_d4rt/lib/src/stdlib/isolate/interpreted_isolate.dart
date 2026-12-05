@@ -409,6 +409,13 @@ class _ThisUse extends RecursiveAstVisitor<void> {
   }
 }
 
+typedef _HostPolicySnapshot = ({
+  String scratchPath,
+  String? projectPath,
+  SendPort output,
+  List<int>? stdinBytes,
+});
+
 class _Request {
   _Request({
     required this.function,
@@ -433,7 +440,7 @@ class _Request {
   final String? basePath;
   final bool allowFileSystemImports;
   final SendPort? supervisor;
-  final OfflineHostPolicy? hostPolicy;
+  final _HostPolicySnapshot? hostPolicy;
 }
 
 class _Print {
@@ -580,6 +587,7 @@ _Request _request(
     throw RuntimeD4rtException('Permission denied: creating an isolate.');
   }
   final builder = _SnapshotBuilder(visitor, callable);
+  final policy = runtime?.hostPolicy;
   return _Request(
     function: builder.function(callable),
     source: builder.unit.toSource(),
@@ -591,13 +599,30 @@ _Request _request(
     basePath: visitor.moduleLoader.basePath,
     allowFileSystemImports: visitor.moduleLoader.allowFileSystemImports,
     supervisor: InterpretedIsolateSupervisor.spawnBrokerPort,
-    hostPolicy: runtime?.hostPolicy,
+    hostPolicy: policy == null
+        ? null
+        : (
+            scratchPath: policy.scratchPath,
+            projectPath: policy.projectPath,
+            output: policy.output,
+            stdinBytes: policy.descendantStdinBytes,
+          ),
   );
 }
 
 Future<Object?> _invoke(_Request request) async {
   InterpretedIsolateSupervisor.spawnBrokerPort = request.supervisor;
-  final runtime = D4rt(hostPolicy: request.hostPolicy);
+  final policy = request.hostPolicy;
+  final runtime = D4rt(
+    hostPolicy: policy == null
+        ? null
+        : OfflineHostPolicy(
+            scratchPath: policy.scratchPath,
+            projectPath: policy.projectPath,
+            output: policy.output,
+            stdinBytes: policy.stdinBytes,
+          ),
+  );
   return await runtime.runWithHostPolicy(() async {
     for (final permission in request.permissions) {
       runtime.grant(permission);
