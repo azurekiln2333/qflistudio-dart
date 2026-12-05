@@ -82,3 +82,28 @@ unit until its own source commit and hosted runs succeed.
 All changes and checks in this resumed session are source editing, readback,
 Git metadata and hosted API inspection. Local builds, imports, tests, linters,
 dependency installation and artifact downloads are not used.
+
+## A46 source checkpoint and hosted KVM failure
+
+Native A46 implementation/direct tests were committed as `88cd049`; authority
+and acceptance records followed in exact source
+`dcebcb64bfb2308df5e370d4081356abfbea781c`. Application run `47508370475`,
+attempt 1, passed host job `145637835132`, including the new native parser
+tests. The additional real-adapter A46 host test unit is still being written
+and is not covered by this checkpoint.
+
+Universal extension job `145638000367` passed package generation and final
+APK byte/alignment inspection. Inspection artifact API ID is `15928330245`,
+digest `a840a2847c5e51601b0652f1a91fa31f9fc85b14b2e1f212b49b170c1537cd9b`.
+Its only failed step was `Enable hosted KVM access` at 10:19:00 UTC on
+December 5. The step installed/reloaded the udev rule, triggered the KVM event
+and immediately checked device readability/writability; it exited 1 without
+a more specific diagnostic. The emulator step was skipped and no runtime
+report was created. This run provides no Android execution pass.
+
+The bounded workflow correction waits for the udev event queue with
+`sudo udevadm settle --timeout=30` and prints `/dev/kvm` metadata before the
+unchanged mandatory access check. Official systemd 255 `udevadm` documentation
+defines `settle` as waiting for queued events and supports an explicit timeout.
+The failure log alone does not establish whether event timing caused the
+failed access check; the next hosted attempt must validate this correction.
