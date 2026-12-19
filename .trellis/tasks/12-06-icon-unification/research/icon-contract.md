@@ -109,6 +109,10 @@ change: one Flutter asset, a duplicate master, and no platform art.
   icon change must not move `bundleName`, ability name or permission rows.
   The `startWindowIcon` is rendered by `frontend/ohos-startup.md` as a 96 vp
   native icon with 24 vp rounded corners; keep it opaque and centred.
+- Target for `ohos/AppScope/resources/base/media/app_icon.png`: 512x512,
+  opaque, no alpha channel (colour type 2).
+- The entry icon at `ohos/entry/src/main/resources/base/media/icon.png` stays
+  1024x1024 and is not resized by this change.
 
 ### 1.8 Web
 
