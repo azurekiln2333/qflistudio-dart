@@ -77,7 +77,7 @@ app.*.map.json
 # Native language runtime build output
 **/native/build/
 
-# Local AI/editor tool state. Other platform integrations stay local.
+# Local AI/editor tool state. Global skills and hooks live in user config.
 /.agent/
 /.agents/
 /.claude/
@@ -87,33 +87,19 @@ app.*.map.json
 /.devin/
 /.dsh/
 /.gemini/
+/.iflow/
+/.kilo/
 /.kilocode/
+/.kiro/
 /.opencode/
 /.pi/
 /.qoder/
+/.qwen/
+/.roo/
 /.trae/
+/.windsurf/
 /.workbuddy-ai/
 /.zcode/
-
-# Publish reusable generated Trellis Codex and shared skills only.
-!/.agents/
-/.agents/*
-!/.agents/skills/
-/.agents/skills/*
-!/.agents/skills/trellis-*/
-!/.agents/skills/trellis-*/**
-!/.codex/
-/.codex/*
-!/.codex/config.toml
-!/.codex/hooks.json
-!/.codex/hooks/
-/.codex/hooks/*
-!/.codex/hooks/inject-subagent-context.py
-!/.codex/hooks/inject-workflow-state.py
-!/.codex/hooks/session-start.py
-!/.codex/agents/
-/.codex/agents/*
-!/.codex/agents/trellis-*.toml
 
 # Never commit platform runtime state, logs, caches, or credentials.
 /.trellis/.runtime/
