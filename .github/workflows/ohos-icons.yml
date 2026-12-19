@@ -1,0 +1,134 @@
+name: OHOS icon regeneration
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/ohos-icons.yml
+      - assets/app_icon.png
+      - ohos/AppScope/resources/base/media/app_icon.png
+      - ohos/entry/src/main/resources/base/media/icon.png
+      - ohos/entry/src/ohosTest/resources/base/media/icon.png
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ohos-icons.yml
+      - assets/app_icon.png
+      - ohos/AppScope/resources/base/media/app_icon.png
+      - ohos/entry/src/main/resources/base/media/icon.png
+      - ohos/entry/src/ohosTest/resources/base/media/icon.png
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    name: Regenerate the three OHOS icon resources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      LC_ALL: C
+      TZ: UTC
+      MAGICK_THREAD_LIMIT: '1'
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ImageMagick on the hosted runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+      - name: Regenerate the OHOS icons from the master
+        run: |
+          set -euo pipefail
+          source=assets/app_icon.png
+          artifact=dist/generated/ohos-icons
+          mkdir -p "$artifact"
+
+          # Every OHOS resource below is opaque: no alpha channel is allowed,
+          # so the encoder is forced to PNG24 (colour type 2).
+          square() {
+            local size
+            size="$(identify -format '%w %h' "$1")"
+            if [[ "${size%% *}" != "${size##* }" ]]; then
+              echo "::error file=$1::The master icon must be square."
+              exit 1
+            fi
+          }
+
+          emit() {
+            local path="$1"
+            local edge="$2"
+            mkdir -p "$artifact/$(dirname "$path")"
+            convert "$source" -auto-orient -colorspace sRGB \
+              -filter Lanczos -resize "${edge}x${edge}!" -strip -depth 8 \
+              -define png:exclude-chunk=date,time \
+              "PNG24:$artifact/$path"
+            [[ "$(identify -format '%w %h' "$artifact/$path")" == "$edge $edge" ]]
+            [[ "$(identify -format '%[opaque]' "$artifact/$path")" == 'True' ]]
+            [[ "$(identify -format '%[channels]' "$artifact/$path")" == 'srgb' ]]
+            printf '%s\n' "$path" >> "$artifact/OUTPUTS.txt"
+          }
+
+          square "$source"
+
+          # $media:app_icon, referenced by ohos/AppScope/app.json5:7.
+          emit ohos/AppScope/resources/base/media/app_icon.png 512
+          # $media:icon for the ability icon and startWindowIcon,
+          # referenced by ohos/entry/src/main/module.json5:19,21.
+          emit ohos/entry/src/main/resources/base/media/icon.png 1024
+          # $media:icon used by the ohosTest module.
+          emit ohos/entry/src/ohosTest/resources/base/media/icon.png 114
+
+          convert -version > "$artifact/IMAGEMAGICK.txt"
+          {
+            printf 'revision=%s\nrun_id=%s\nrun_attempt=%s\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            sha256sum "$source"
+          } > "$artifact/PROVENANCE.txt"
+          (
+            cd "$artifact"
+            while IFS= read -r path; do
+              sha256sum "$path"
+            done < OUTPUTS.txt
+          ) > "$artifact/SHA256SUMS"
+          cat "$artifact/SHA256SUMS"
+      - name: Upload generated icons before the tracked-file guard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ohos-icons-${{ github.sha }}
+          path: dist/generated/ohos-icons/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fail on missing or stale tracked icons
+        run: |
+          set -euo pipefail
+          artifact=dist/generated/ohos-icons
+          mismatch=0
+          while IFS= read -r path; do
+            if ! git cat-file -e "HEAD:$path" 2>/dev/null; then
+              echo "::error file=$path::Tracked icon is missing. Coordinator must integrate the ohos-icons artifact."
+              mismatch=1
+            elif ! git show "HEAD:$path" | cmp -s - "$artifact/$path"; then
+              echo "::error file=$path::Tracked icon differs from the regenerated output. Coordinator must integrate the ohos-icons artifact."
+              mismatch=1
+            fi
+          done < "$artifact/OUTPUTS.txt"
+          if [[ "$mismatch" -ne 0 ]]; then
+            echo "Regenerated icons are in the ohos-icons-${GITHUB_SHA} artifact."
+            echo "Committing them requires a coordinator artifact run: download the artifact,"
+            echo "commit the three PNG files unchanged, and re-run this workflow until it is green."
+            exit 1
+          fi
+          echo "Every tracked OHOS icon matches the regenerated bytes."
+      - name: Write artifact summary
+        if: ${{ always() }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          printf '## OHOS icons\n\nGenerated from `assets/app_icon.png` into `dist/generated/ohos-icons/`.\n\nTargets: AppScope 512x512, entry 1024x1024, ohosTest 114x114. All three are opaque PNG24 (colour type 2).\n\nartifacts expire after 30 days.\n' >> "$GITHUB_STEP_SUMMARY"
