@@ -75,7 +75,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libstdc++-12-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libstdc++-12-dev imagemagick
       - name: Verify and package the desktop native SDK
         if: matrix.platform != 'android'
         run: python tool/ci/package_desktop_sdk.py --sdk ../flutter/bin/cache/dart-sdk --platform "$CI_PLATFORM" --arch "$CI_ARCH" --output dist/native
@@ -89,6 +89,32 @@ jobs:
           retention-days: 30
       - name: Prepare the pinned core for standard Flutter
         run: python ../qflistudio-core/tool/ci/prepare_flutter_core.py --core-root ../qflistudio-core --sdk-root ../flutter --sdk-revision 00b0c91f06209d9e4a41f71b7a512d6eb3b9c694 --flavor official --app-root .
+      - name: Regenerate the Windows application icon
+        if: matrix.platform == 'windows'
+        run: >-
+          python tool/ci/build_app_icon_ico.py
+          --source assets/app_icon.png
+          --output dist/generated/app_icon.ico
+          --sizes 16 24 32 48 64 128 256
+      - name: Validate the regenerated Windows application icon
+        if: matrix.platform == 'windows'
+        run: python tool/ci/build_app_icon_ico.py --describe dist/generated/app_icon.ico
+      - name: Compare the committed Windows application icon
+        id: icon
+        if: matrix.platform == 'windows'
+        continue-on-error: true
+        run: |
+          python tool/ci/build_app_icon_ico.py \
+            --source assets/app_icon.png \
+            --compare windows/runner/resources/app_icon.ico
+      - name: Upload the regenerated Windows application icon
+        if: ${{ matrix.platform == 'windows' && steps.icon.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-app-icon-ico
+          path: qfli_dart/dist/generated/app_icon.ico
+          if-no-files-found: error
+          retention-days: 30
       - name: Resolve app dependencies
         run: flutter pub get
       - name: Validate the Android native SDK
