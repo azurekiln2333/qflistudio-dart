@@ -3,10 +3,12 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
 import zipfile
+import zlib
 from unittest.mock import patch
 
 import package_installer
@@ -53,6 +55,82 @@ class PackageInstallerTest(unittest.TestCase):
         entry = package_installer.desktop_entry()
         self.assertIn('Exec=qfli-dart-wing\n', entry)
         self.assertIn('Icon=com.azurekiln.qfli.dartwing\n', entry)
+
+    @staticmethod
+    def write_png(path, width, height):
+        """Write a minimal valid PNG so the probe exercises real bytes."""
+        def chunk(kind, payload):
+            body = kind + payload
+            return (struct.pack('>I', len(payload)) + body
+                    + struct.pack('>I', zlib.crc32(body) & 0xffffffff))
+        ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+        raw = b''.join(b'\x00' + b'\x00\x00\x00' * width for _ in range(height))
+        Path(path).write_bytes(package_installer.PNG_SIGNATURE + chunk(b'IHDR', ihdr)
+                               + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+    def test_reads_png_dimensions_from_the_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'icon.png'
+            self.write_png(path, 1254, 1254)
+            self.assertEqual(package_installer.png_size(path), (1254, 1254))
+
+    def test_rejects_a_non_png_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'icon.png'
+            path.write_bytes(b'GIF89a' + b'\x00' * 40)
+            with self.assertRaises(SystemExit):
+                package_installer.png_size(path)
+
+    def test_copies_a_pixmap_already_within_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.png'
+            destination = Path(directory) / 'staged.png'
+            self.write_png(source, 256, 256)
+            self.assertEqual(package_installer.stage_debian_icon(source, destination), (256, 256))
+            self.assertEqual(destination.read_bytes(), source.read_bytes())
+
+    def test_rejects_a_non_square_pixmap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.png'
+            self.write_png(source, 1024, 768)
+            with self.assertRaises(SystemExit):
+                package_installer.stage_debian_icon(source, Path(directory) / 'staged.png')
+
+    def test_reduces_an_oversized_pixmap_to_512(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.png'
+            destination = Path(directory) / 'staged.png'
+            self.write_png(source, 1254, 1254)
+            commands = []
+
+            def command(arguments, **options):
+                commands.append(arguments)
+                # The production call resizes; reproduce the observable result.
+                self.write_png(destination, package_installer.DEBIAN_ICON_MAX,
+                               package_installer.DEBIAN_ICON_MAX)
+
+            with patch.object(package_installer, 'run', command):
+                self.assertEqual(package_installer.stage_debian_icon(source, destination),
+                                 (512, 512))
+            self.assertEqual(commands[0][:2], ['convert', source])
+            self.assertIn('-resize', commands[0])
+            self.assertIn('512x512', commands[0])
+
+    def test_linux_job_installs_imagemagick(self):
+        """The resize above runs `convert`; Ubuntu 24.04 does not ship it.
+
+        The hosted runner image omits ImageMagick, so the Linux build job must
+        install it. Without this the installer step fails at run time, and the
+        mocked unit test cannot see it.
+        """
+        workflow = (package_installer.ROOT / '.github/workflows/application-build.yml').read_text(
+            encoding='utf-8')
+        installed = [line.split('apt-get install', 1)[1].split()
+                     for line in workflow.splitlines() if 'apt-get install' in line]
+        self.assertTrue(installed, 'application-build.yml has no apt-get install line')
+        # Drop the sudo flag so only package names remain.
+        packages = [name for line in installed for name in line if not name.startswith('-')]
+        self.assertIn('imagemagick', packages)
 
     def test_writes_checksum_signing_note_and_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
