@@ -294,15 +294,20 @@ def decode_png(path):
         raise SystemExit('Palette PNG without a PLTE chunk')
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
     bits_per_pixel = channels * depth
+    # IDAT holds one zlib stream. Passing it to unfilter unmodified feeds the
+    # 0x78 header byte in as a row filter and fails on every real PNG.
+    try:
+        raw = zlib.decompress(bytes(image_data))
+    except zlib.error as error:
+        raise SystemExit(f'PNG image data is not a valid zlib stream: {error}')
     rows = []
     if interlace == 0:
         stride = (width * bits_per_pixel + 7) // 8
         rows = [to_rgba(row, width, color_type, depth, palette, transparency)
-                for row in unfilter(bytes(image_data), height, stride, max(1, bits_per_pixel // 8))]
+                for row in unfilter(raw, height, stride, max(1, bits_per_pixel // 8))]
     elif interlace == 1:
         rows = [bytearray(width * 4) for _ in range(height)]
         position = 0
-        raw = bytes(image_data)
         for start_x, start_y, step_x, step_y in ADAM7_PASSES:
             pass_width = (width - start_x + step_x - 1) // step_x if width > start_x else 0
             pass_height = (height - start_y + step_y - 1) // step_y if height > start_y else 0

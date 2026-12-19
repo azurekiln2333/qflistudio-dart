@@ -125,7 +125,11 @@ class IconContractTest(unittest.TestCase):
         """Require android:roundIcon so launchers can mask the adaptive icon."""
         manifest = ElementTree.parse(MANIFEST).getroot()
         relative = MANIFEST.relative_to(ROOT)
-        round_icon = manifest.get(ANDROID_NS + 'roundIcon')
+        # android:roundIcon sits on <application>; <manifest> carries only the
+        # package attributes, so reading the root never sees the declaration.
+        application = manifest.find('application')
+        self.assertIsNotNone(application, f'{relative} has no <application> element')
+        round_icon = application.get(ANDROID_NS + 'roundIcon')
         self.assertIsNotNone(round_icon, f'{relative} has no android:roundIcon attribute')
         self.assertEqual(round_icon, '@mipmap/ic_launcher_round',
                          f'{relative} roundIcon is {round_icon}')
