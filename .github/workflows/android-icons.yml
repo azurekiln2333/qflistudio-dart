@@ -6,12 +6,18 @@ on:
     paths:
       - .github/workflows/android-icons.yml
       - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
       - android/app/src/main/res/**
   push:
     branches: [main]
     paths:
       - .github/workflows/android-icons.yml
       - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
       - android/app/src/main/res/**
 
 permissions:
@@ -20,82 +26,23 @@ permissions:
 jobs:
   regenerate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 25
     env:
+      PYTHONDONTWRITEBYTECODE: '1'
       LC_ALL: C
       TZ: UTC
-      MAGICK_THREAD_LIMIT: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install ImageMagick on the hosted runner
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends imagemagick
-      - name: Regenerate Android icons from the master
-        run: |
-          set -euo pipefail
-          source=assets/app_icon.png
-          artifact="$RUNNER_TEMP/android-icons"
-          resources=android/app/src/main/res
-          mkdir -p "$artifact"
-          background="$(python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          root = ET.parse('android/app/src/main/res/values/colors.xml').getroot()
-          color = root.findtext("color[@name='ic_launcher_background']")
-          if not color or not color.strip():
-              raise SystemExit('Missing ic_launcher_background color')
-          print(color.strip())
-          PY
-          )"
-          dimensions="$(identify -format '%w %h' "$source")"
-          read -r width height <<< "$dimensions"
-          if [[ "$width" != "$height" ]]; then
-            echo '::error file=assets/app_icon.png::The master icon must be square.'
-            exit 1
-          fi
-          for spec in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-            density="${spec%:*}"
-            size="${spec#*:}"
-            path="$resources/mipmap-$density/ic_launcher.png"
-            mkdir -p "$(dirname "$artifact/$path")"
-            convert "$source" -auto-orient -colorspace sRGB \
-              -background "$background" -alpha remove -alpha off \
-              -filter Lanczos -resize "${size}x${size}!" -strip -depth 8 \
-              -define png:exclude-chunk=date,time "PNG24:$artifact/$path"
-            [[ "$(identify -format '%w %h' "$artifact/$path")" == "$size $size" ]]
-            opaque="$(identify -format '%[opaque]' "$artifact/$path")"
-            [[ "${opaque,,}" == true ]]
-            printf '%s\n' "$path" >> "$artifact/OUTPUTS.txt"
-          done
-          path="$resources/drawable-nodpi/ic_launcher_foreground.png"
-          mkdir -p "$(dirname "$artifact/$path")"
-          # A 184 px square fits inside the 264 px (66 dp) safe circle.
-          # The 432 px canvas represents the full 108 dp adaptive layer.
-          convert "$source" -auto-orient -colorspace sRGB \
-            -filter Lanczos -resize '184x184!' -alpha set \
-            -background none -gravity center -extent 432x432 \
-            -strip -depth 8 -define png:exclude-chunk=date,time \
-            "PNG32:$artifact/$path"
-          [[ "$(identify -format '%w %h' "$artifact/$path")" == '432 432' ]]
-          printf '%s\n' "$path" >> "$artifact/OUTPUTS.txt"
-          convert -version > "$artifact/IMAGEMAGICK.txt"
-          {
-            printf 'revision=%s\nrun_id=%s\nrun_attempt=%s\n' \
-              "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-            sha256sum "$source"
-          } > "$artifact/PROVENANCE.txt"
-          (
-            cd "$artifact"
-            while IFS= read -r path; do
-              sha256sum "$path"
-            done < OUTPUTS.txt
-          ) > "$artifact/SHA256SUMS"
-      - name: Upload generated icons before the tracked-file guard
+      - name: Generate the Android icons from the master
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --platform android
+          --output "$RUNNER_TEMP/android-icons"
+      - name: Upload the generated icons
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-icons-${{ github.sha }}
@@ -103,17 +50,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Fail on missing or stale tracked icons
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --guard-from "$RUNNER_TEMP/android-icons"
+      - name: Write the artifact summary
+        if: ${{ always() }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
-          set -euo pipefail
-          artifact="$RUNNER_TEMP/android-icons"
-          mismatch=0
-          while IFS= read -r path; do
-            if ! git cat-file -e "HEAD:$path" 2>/dev/null; then
-              echo "::error file=$path::Generated icon is not tracked. Coordinator must integrate the workflow artifact."
-              mismatch=1
-            elif ! git show "HEAD:$path" | cmp -s - "$artifact/$path"; then
-              echo "::error file=$path::Tracked icon differs from the regenerated output. Coordinator must integrate the workflow artifact."
-              mismatch=1
+          {
+            printf '## Android icons\n\n'
+            printf 'Generated from `assets/app_icon.png` into `%s`.\n\n' "$RUNNER_TEMP/android-icons"
+            printf '| Output | Format |\n| --- | --- |\n'
+            printf '| mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png | opaque PNG24, 48/72/96/144/192 |\n'
+            printf '| drawable-nodpi/ic_launcher_foreground.png | PNG32 RGBA, 432x432, transparent padding |\n\n'
+            if [[ -n "${ARTIFACT_URL:-}" ]]; then
+              printf '[Generated icon artifact](%s)\n\n' "$ARTIFACT_URL"
             fi
-          done < "$artifact/OUTPUTS.txt"
-          exit "$mismatch"
+            printf 'The guard step exits non-zero until those bytes are tracked. '
+            printf 'Committing them runs through the approved cloud integration step.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

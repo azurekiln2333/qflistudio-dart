@@ -99,22 +99,21 @@ jobs:
       - name: Validate the regenerated Windows application icon
         if: matrix.platform == 'windows'
         run: python tool/ci/build_app_icon_ico.py --describe dist/generated/app_icon.ico
-      - name: Compare the committed Windows application icon
-        id: icon
-        if: matrix.platform == 'windows'
-        continue-on-error: true
-        run: |
-          python tool/ci/build_app_icon_ico.py \
-            --source assets/app_icon.png \
-            --compare windows/runner/resources/app_icon.ico
       - name: Upload the regenerated Windows application icon
-        if: ${{ matrix.platform == 'windows' && steps.icon.outcome == 'failure' }}
+        if: matrix.platform == 'windows'
+        id: icon-upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-app-icon-ico
           path: qfli_dart/dist/generated/app_icon.ico
           if-no-files-found: error
           retention-days: 30
+      - name: Fail when the committed Windows application icon is stale
+        if: matrix.platform == 'windows'
+        run: >-
+          python tool/ci/build_app_icon_ico.py
+          --source assets/app_icon.png
+          --compare windows/runner/resources/app_icon.ico
       - name: Resolve app dependencies
         run: flutter pub get
       - name: Validate the Android native SDK
