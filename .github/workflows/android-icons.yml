@@ -1,0 +1,72 @@
+name: Android icon regeneration
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/android-icons.yml
+      - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
+      - android/app/src/main/res/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/android-icons.yml
+      - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
+      - android/app/src/main/res/**
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate the Android icons from the master
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --platform android
+          --output "$RUNNER_TEMP/android-icons"
+      - name: Upload the generated icons
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-icons-${{ github.sha }}
+          path: ${{ runner.temp }}/android-icons/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fail on missing or stale tracked icons
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --guard-from "$RUNNER_TEMP/android-icons"
+      - name: Write the artifact summary
+        if: ${{ always() }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            printf '## Android icons\n\n'
+            printf 'Generated from `assets/app_icon.png` into `%s`.\n\n' "$RUNNER_TEMP/android-icons"
+            printf '| Output | Format |\n| --- | --- |\n'
+            printf '| mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png | opaque PNG24, 48/72/96/144/192 |\n'
+            printf '| drawable-nodpi/ic_launcher_foreground.png | PNG32 RGBA, 432x432, transparent padding |\n\n'
+            if [[ -n "${ARTIFACT_URL:-}" ]]; then
+              printf '[Generated icon artifact](%s)\n\n' "$ARTIFACT_URL"
+            fi
+            printf 'The guard step exits non-zero until those bytes are tracked. '
+            printf 'Committing them runs through the approved cloud integration step.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

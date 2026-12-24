@@ -1,0 +1,76 @@
+name: OHOS icon regeneration
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/ohos-icons.yml
+      - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
+      - ohos/AppScope/resources/base/media/app_icon.png
+      - ohos/entry/src/main/resources/base/media/icon.png
+      - ohos/entry/src/ohosTest/resources/base/media/icon.png
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ohos-icons.yml
+      - assets/app_icon.png
+      - tool/ci/generate_icons.py
+      - tool/ci/icon_contract.py
+      - tool/ci/build_app_icon_ico.py
+      - ohos/AppScope/resources/base/media/app_icon.png
+      - ohos/entry/src/main/resources/base/media/icon.png
+      - ohos/entry/src/ohosTest/resources/base/media/icon.png
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    name: Regenerate the three OHOS icon resources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Regenerate the OHOS icons from the master
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --platform ohos
+          --output "$RUNNER_TEMP/ohos-icons"
+      - name: Upload the generated icons
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ohos-icons-${{ github.sha }}
+          path: ${{ runner.temp }}/ohos-icons/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fail on missing or stale tracked icons
+        run: >-
+          python3 tool/ci/generate_icons.py
+          --guard-from "$RUNNER_TEMP/ohos-icons"
+      - name: Write the artifact summary
+        if: ${{ always() }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            printf '## OHOS icons\n\n'
+            printf 'Generated from `assets/app_icon.png` into `%s`.\n\n' "$RUNNER_TEMP/ohos-icons"
+            printf 'Targets: AppScope 512x512, entry 1024x1024, ohosTest 114x114. '
+            printf 'All three are opaque PNG24 (colour type 2, no alpha channel).\n\n'
+            if [[ -n "${ARTIFACT_URL:-}" ]]; then
+              printf '[Generated icon artifact](%s)\n\n' "$ARTIFACT_URL"
+            fi
+            printf 'The guard step exits non-zero until those bytes are tracked. '
+            printf 'Committing them runs through the approved cloud integration step.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

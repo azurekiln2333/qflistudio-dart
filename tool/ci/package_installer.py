@@ -9,6 +9,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -73,6 +74,19 @@ def sha256(path):
         for chunk in iter(lambda: stream.read(1 << 20), b''):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+# Debian pixmaps rendered at desktop icon sizes; larger sources are pointless.
+DEBIAN_ICON_MAX = 512
+
+
+def png_size(path):
+    """Read width and height from the IHDR chunk without decoding pixels."""
+    header = Path(path).read_bytes()[:33]
+    if len(header) < 33 or header[:8] != PNG_SIGNATURE or header[12:16] != b'IHDR':
+        raise SystemExit(f'Not a PNG with an IHDR chunk: {path}')
+    return struct.unpack('>II', header[16:24])
 
 
 def require_files(root, relatives):
@@ -227,6 +241,27 @@ def desktop_entry():
     )
 
 
+def stage_debian_icon(source, destination):
+    """Stage a square pixmap of at most DEBIAN_ICON_MAX pixels on each side.
+
+    The source is scaled with its aspect ratio intact. A square source keeps
+    its square shape, so the staged pixmap is exactly DEBIAN_ICON_MAX wide.
+    """
+    width, height = png_size(source)
+    if width != height:
+        raise SystemExit(f'Debian icon is not square: {source} is {width}x{height}')
+    if width <= DEBIAN_ICON_MAX:
+        shutil.copyfile(source, destination)
+        return width, height
+    run(['convert', source, '-resize', f'{DEBIAN_ICON_MAX}x{DEBIAN_ICON_MAX}',
+         '-strip', destination])
+    staged = png_size(destination)
+    if staged != (DEBIAN_ICON_MAX, DEBIAN_ICON_MAX):
+        raise SystemExit(f'Resized Debian icon is {staged[0]}x{staged[1]}, '
+                         f'expected {DEBIAN_ICON_MAX}x{DEBIAN_ICON_MAX}')
+    return staged
+
+
 def build_linux(source, output, name, version):
     require_files(source, [BINARY_NAME, 'data/dart-sdk/bin/dart'])
     target = output / f'qfli-dart-{name}.deb'
@@ -244,7 +279,7 @@ def build_linux(source, output, name, version):
         write_text(entry, desktop_entry())
         icon = root / 'usr/share/pixmaps' / f'{APP_ID}.png'
         icon.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / 'assets/app_icon.png', icon)
+        stage_debian_icon(ROOT / 'assets/app_icon.png', icon)
         copyright_file = root / 'usr/share/doc' / DEB_PACKAGE / 'copyright'
         copyright_file.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'LICENSE', copyright_file)
@@ -274,6 +309,10 @@ def verify_linux(package, version, depends):
         for installed in [f'/usr/share/applications/{APP_ID}.desktop', f'/usr/share/pixmaps/{APP_ID}.png']:
             if not Path(installed).is_file():
                 raise SystemExit(f'Package did not install {installed}')
+        pixmap = png_size(f'/usr/share/pixmaps/{APP_ID}.png')
+        if pixmap != (DEBIAN_ICON_MAX, DEBIAN_ICON_MAX):
+            raise SystemExit(f'Installed pixmap is {pixmap[0]}x{pixmap[1]}, '
+                             f'expected {DEBIAN_ICON_MAX}x{DEBIAN_ICON_MAX}')
         libraries = subprocess.check_output(['ldd', str(application / BINARY_NAME)], text=True)
         if 'not found' in libraries:
             raise SystemExit(f'Installed application has unresolved libraries:\n{libraries}')
@@ -293,7 +332,7 @@ def verify_linux(package, version, depends):
         'installedSdkVersionOutput': sdk_version,
         'installVerified': True,
         'validation': ['package-fields', 'apt-install', 'launcher-link', 'shared-library-resolution',
-                       'installed-sdk-version', 'apt-remove'],
+                       'installed-sdk-version', 'installed-pixmap-dimensions', 'apt-remove'],
     }
 
 

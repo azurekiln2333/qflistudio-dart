@@ -1,0 +1,6 @@
+{"file":".trellis/tasks/12-06-icon-unification/research/icon-contract.md","reason":"Exact consumer inventory, frozen filenames, per-platform alpha policy and file-level boundary"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"assets/app_icon.png is a Core-consumed asset contract"}
+{"file":".trellis/spec/backend/release-artifacts.md","reason":"Package identity and artifact contract must survive the icon change"}
+{"file":".trellis/spec/backend/dart-hap-inspection.md","reason":"OHOS identity, ABI and asset inspection boundary"}
+{"file":".trellis/spec/frontend/ohos-startup.md","reason":"startWindowIcon rendering size and rounded mask"}
+{"file":".trellis/spec/guides/controlled-chinese.md","reason":"Any Chinese doc or copy must follow controlled Chinese"}
